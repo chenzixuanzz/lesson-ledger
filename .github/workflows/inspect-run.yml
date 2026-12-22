@@ -5,6 +5,9 @@ on:
     workflows: ["iOS Build Check"]
     types:
       - completed
+  push:
+    paths:
+      - ".github/workflows/inspect-run.yml"
   workflow_dispatch:
 
 permissions:
