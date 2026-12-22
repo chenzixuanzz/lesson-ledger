@@ -4,8 +4,7 @@ on:
   push:
     branches: [main]
     paths-ignore:
-      - ".github/workflows/publish-ipa.yml"
-      - ".github/workflows/ios-build.yml"
+      - ".github/workflows/**"
       - "README.md"
   pull_request:
   workflow_dispatch:
