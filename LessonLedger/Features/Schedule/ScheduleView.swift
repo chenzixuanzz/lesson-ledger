@@ -120,12 +120,12 @@ struct ScheduleView: View {
                         VStack(alignment: .leading, spacing: 8) {
                             header
 
-                            if store.data.institutions.isEmpty {
+                            if store.allStudents.isEmpty && store.data.sessions.isEmpty {
                                 EmptyStateView(
-                                    icon: "building.2",
-                                    title: "还没有可排课的机构",
-                                    message: "先到「机构」页添加机构和学生，再回来排课。",
-                                    buttonTitle: "去添加机构",
+                                    icon: "person.badge.plus",
+                                    title: "还没有可排课的学生",
+                                    message: "先到「学生与机构」页添加学生（可挂靠机构，也可以不挂靠机构作为独立学生），再回来排课。",
+                                    buttonTitle: "去添加学生",
                                     action: onOpenInstitutions
                                 )
                                 .padding(.top, 16)
