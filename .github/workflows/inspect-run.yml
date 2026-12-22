@@ -44,13 +44,12 @@ jobs:
           echo "RUN_ID=$RUN_ID STATUS=$STATUS CONCLUSION=$CONCLUSION HEAD=$HEAD_SHA" > out/status.txt
           echo "no error lines captured" > out/errors.txt
           if [ "$STATUS" = "completed" ]; then
-            curl -sS -L -H "Authorization: Bearer $GH_TOKEN" \
-              "https://api.github.com/repos/$REPO/actions/runs/$RUN_ID/logs" -o out/logs.zip
-            mkdir -p out/logs
-            unzip -o out/logs.zip -d out/logs >/dev/null || true
-            grep -RInE "error:|BUILD FAILED|BUILD SUCCEEDED|\*\* ARCHIVE|The following build commands failed" out/logs | head -n 600 > out/errors.txt || true
-            rm -f out/logs.zip
-            rm -rf out/logs
+            gh run view "$RUN_ID" --repo "$REPO" --log-failed > out/logs.txt 2>&1 || true
+            if [ ! -s out/logs.txt ]; then
+              gh run view "$RUN_ID" --repo "$REPO" --log > out/logs.txt 2>&1 || true
+            fi
+            grep -nE "error:|BUILD FAILED|BUILD SUCCEEDED|\*\* ARCHIVE|The following build commands failed" out/logs.txt | head -n 600 > out/errors.txt || true
+            rm -f out/logs.txt
             if [ "$CONCLUSION" = "success" ]; then
               mkdir -p out/artifact
               gh run download "$RUN_ID" --repo "$REPO" -n LessonLedger-unsigned-ipa -D out/artifact || true
