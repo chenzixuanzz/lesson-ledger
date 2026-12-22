@@ -1,0 +1,46 @@
+name: Publish IPA Artifact
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Run ID that contains LessonLedger-unsigned-ipa"
+        required: true
+        default: "51121082907"
+  push:
+    paths:
+      - ".github/workflows/publish-ipa.yml"
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download unsigned IPA artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: LessonLedger-unsigned-ipa
+          run-id: ${{ inputs.run_id || '51121082907' }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: dist
+
+      - name: Push IPA to artifact branch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          ls -lh dist
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan ipa-artifacts
+          git rm -rf --cached .
+          git add -f dist/LessonLedger-unsigned.ipa
+          git commit -m "Publish unsigned IPA from run ${{ inputs.run_id || '51121082907' }}"
+          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git"
+          git push --force origin HEAD:refs/heads/ipa-artifacts

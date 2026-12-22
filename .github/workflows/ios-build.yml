@@ -3,6 +3,10 @@ name: iOS Build Check
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - ".github/workflows/publish-ipa.yml"
+      - ".github/workflows/ios-build.yml"
+      - "README.md"
   pull_request:
   workflow_dispatch:
 
