@@ -7,18 +7,26 @@ private struct WeekOption: Identifiable {
     var id: Int { number }
 }
 
+private struct DurationChoice: Identifiable {
+    let minutes: Int
+    let title: String
+    var id: Int { minutes }
+}
+
 struct BatchAddView: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
 
     let defaultWeekStart: Date
     let defaultWeekday: Int
+    var defaultStartMinutes: Int? = nil
+    var defaultDurationMinutes: Int? = nil
     let onSaved: (Date) -> Void
 
     @State private var selectedWeeks: Set<Int> = []
     @State private var selectedWeekdays: Set<Int> = []
     @State private var startTime: Date = ScheduleEngine.dateForTime(minutes: 19 * 60)
-    @State private var endTime: Date = ScheduleEngine.dateForTime(minutes: 21 * 60)
+    @State private var durationMinutes: Int = 120
     @State private var institutionID: UUID?
     @State private var roomName: String = ""
     @State private var studentID: UUID?
@@ -62,7 +70,15 @@ struct BatchAddView: View {
     }
 
     private var endMinutes: Int {
-        ScheduleEngine.minutesFromTime(endTime)
+        min(23 * 60 + 59, startMinutes + durationMinutes)
+    }
+
+    private var durationChoices: [DurationChoice] {
+        [
+            DurationChoice(minutes: 60, title: "一小时"),
+            DurationChoice(minutes: 90, title: "一个半小时"),
+            DurationChoice(minutes: 120, title: "两小时")
+        ]
     }
 
     private var matchedPeriod: (index: Int, period: PeriodSlot)? {
@@ -107,7 +123,7 @@ struct BatchAddView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     SheetTopBar(
                         title: "批量添加固定课",
-                        subtitle: "勾选周次和星期，每周这个时间都是这位学生的课"
+                        subtitle: "先选周几，再选时长和开始时间，最后勾选要排的周次"
                     ) {
                         dismiss()
                     }
@@ -119,9 +135,9 @@ struct BatchAddView: View {
                             message: "请先到「机构」页添加机构和发薪日，再回来批量排课。"
                         )
                     } else {
-                        weeksCard
                         weekdaysCard
                         timeCard
+                        weeksCard
                         lessonCard
                         previewCard
                     }
@@ -159,7 +175,7 @@ struct BatchAddView: View {
     // MARK: - Sections
 
     private var weeksCard: some View {
-        FormCard("选择周次") {
+        FormCard("勾选哪几周") {
             HStack(spacing: 8) {
                 Text("当前课表：\(store.data.activeTimetable.name)")
                     .font(.caption.weight(.semibold))
@@ -213,9 +229,10 @@ struct BatchAddView: View {
                 }
             }
 
-            Text("已选 \(selectedWeeks.count) 周，可同时勾选连续或不连续的周次。共 \(weekOptions.count) 周。")
+            Text("已选 \(selectedWeeks.count) 周，可同时勾选连续或不连续的周次；中间放假的那一周不勾即可。共 \(weekOptions.count) 周。")
                 .font(.caption)
                 .foregroundStyle(Theme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -239,9 +256,25 @@ struct BatchAddView: View {
     }
 
     private var timeCard: some View {
-        FormCard("上课时间") {
+        FormCard("时间段：时长与开始时间") {
+            VStack(alignment: .leading, spacing: 7) {
+                FieldLabel("课程时长")
+                HStack(spacing: 8) {
+                    ForEach(durationChoices) { choice in
+                        SelectionPill(
+                            title: choice.title,
+                            isSelected: durationMinutes == choice.minutes
+                        ) {
+                            withAnimation(.easeInOut(duration: 0.15)) {
+                                durationMinutes = choice.minutes
+                            }
+                        }
+                    }
+                }
+            }
+
             HStack {
-                FieldLabel("开始")
+                FieldLabel("开始时间")
                 Spacer()
                 DatePicker(
                     "开始时间",
@@ -252,20 +285,25 @@ struct BatchAddView: View {
                 .environment(\.locale, Locale(identifier: "zh_CN"))
             }
 
-            HStack {
-                FieldLabel("结束")
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                FieldLabel("结束时间（自动）")
                 Spacer()
-                DatePicker(
-                    "结束时间",
-                    selection: $endTime,
-                    displayedComponents: .hourAndMinute
-                )
-                .labelsHidden()
-                .environment(\.locale, Locale(identifier: "zh_CN"))
+                Text(ScheduleEngine.timeText(minutes: endMinutes))
+                    .font(.system(size: 20, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.ink)
+                Text("· \(ScheduleEngine.durationText(startMinutes: startMinutes, endMinutes: endMinutes))")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.textSecondary)
             }
 
+            Text("选好课程时长和开始时间后，结束时间会自动计算，例如两小时、08:30 开始 → 10:30 结束。")
+                .font(.caption)
+                .foregroundStyle(Theme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+
             if let matchedPeriod {
-                Text("将排入第\(matchedPeriod.index + 1)节（\(ScheduleEngine.timeText(minutes: matchedPeriod.period.startMinutes))–\(ScheduleEngine.timeText(minutes: matchedPeriod.period.endMinutes))），课程格会显示实际上课时间 \(ScheduleEngine.timeText(minutes: startMinutes))。")
+                Text("将排入第\(matchedPeriod.index + 1)节（\(ScheduleEngine.timeText(minutes: matchedPeriod.period.startMinutes))–\(ScheduleEngine.timeText(minutes: matchedPeriod.period.endMinutes))），课程格会显示实际上课时间 \(ScheduleEngine.timeText(minutes: startMinutes))–\(ScheduleEngine.timeText(minutes: endMinutes))。")
                     .font(.caption)
                     .foregroundStyle(Theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -511,6 +549,20 @@ struct BatchAddView: View {
         if let firstInstitution = store.data.institutions.first?.id {
             selectInstitution(firstInstitution)
         }
+
+        if let defaultStartMinutes {
+            let clampedStart = max(0, min(23 * 60 + 59, defaultStartMinutes))
+            startTime = ScheduleEngine.dateForTime(minutes: clampedStart)
+        }
+        if let defaultDurationMinutes {
+            durationMinutes = nearestDuration(to: defaultDurationMinutes)
+        }
+    }
+
+    private func nearestDuration(to minutes: Int) -> Int {
+        durationChoices
+            .map(\.minutes)
+            .min(by: { abs($0 - minutes) < abs($1 - minutes) }) ?? 120
     }
 
     private func selectInstitution(_ newID: UUID?) {
@@ -596,10 +648,10 @@ struct BatchAddView: View {
             return
         }
 
-        let start = ScheduleEngine.minutesFromTime(startTime)
-        let end = ScheduleEngine.minutesFromTime(endTime)
+        let start = startMinutes
+        let end = endMinutes
         guard end > start else {
-            fail("结束时间要晚于开始时间。")
+            fail("课程时间无效，请重新选择开始时间。")
             return
         }
 

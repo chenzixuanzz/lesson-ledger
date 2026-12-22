@@ -6,6 +6,18 @@ private struct SingleSessionDraft: Identifiable {
     let period: PeriodSlot
 }
 
+private struct PendingCell {
+    let date: Date
+    let period: PeriodSlot
+}
+
+private struct BatchSeed {
+    let weekStart: Date
+    let weekday: Int
+    let startMinutes: Int
+    let durationMinutes: Int
+}
+
 struct ScheduleView: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -15,11 +27,16 @@ struct ScheduleView: View {
     @State private var anchorDate: Date = Date()
     @State private var didAlignTimetable = false
     @State private var showAddChoice = false
+    @State private var pendingCell: PendingCell?
     @State private var showBatchAdd = false
     @State private var editingSession: CourseSession?
     @State private var singleDraft: SingleSessionDraft?
     @State private var showSettings = false
     @State private var showBackup = false
+    @State private var isFreeSelecting = false
+    @State private var selectedFreeSlots: [FreeSlot] = []
+    @State private var showFreeAdd = false
+    @State private var batchSeed: BatchSeed?
 
     private var isWide: Bool { sizeClass == .regular }
     private var timetable: Timetable { store.data.activeTimetable }
@@ -67,6 +84,28 @@ struct ScheduleView: View {
     private var defaultStartTimeText: String {
         ScheduleEngine.timeText(minutes: defaultPeriod?.startMinutes ?? 19 * 60)
     }
+    private var pendingDate: Date {
+        pendingCell?.date ?? anchorDate
+    }
+    private var pendingDateText: String {
+        ScheduleEngine.dayTitle(pendingDate)
+    }
+    private var pendingWeekdayText: String {
+        ScheduleEngine.weekdayName(ScheduleEngine.weekdayIndex(for: pendingDate))
+    }
+    private var pendingTimeText: String {
+        let minutes = pendingCell?.period.startMinutes ?? defaultPeriod?.startMinutes ?? 19 * 60
+        return ScheduleEngine.timeText(minutes: minutes)
+    }
+    private var selectedFreeSlotKeys: Set<String> {
+        Set(selectedFreeSlots.map(\.key))
+    }
+    private var sortedSelectedFreeSlots: [FreeSlot] {
+        selectedFreeSlots.sorted { lhs, rhs in
+            if lhs.dateKey != rhs.dateKey { return lhs.dateKey < rhs.dateKey }
+            return lhs.startMinutes < rhs.startMinutes
+        }
+    }
 
     var body: some View {
         NavigationStack {
@@ -94,12 +133,16 @@ struct ScheduleView: View {
                                 timetableArea(height: gridHeight(for: proxy))
                                 weekNavigator
                                 summaryLine
-                                actionRow
+                                if isFreeSelecting {
+                                    freeSelectionBar
+                                } else {
+                                    actionRow
+                                }
                             }
                         }
                         .padding(.horizontal, isWide ? 28 : 14)
                         .padding(.top, 4)
-                        .padding(.bottom, 10)
+                        .padding(.bottom, 14)
                         .frame(maxWidth: 1120)
                         .frame(maxWidth: .infinity)
                     }
@@ -121,11 +164,16 @@ struct ScheduleView: View {
             }
             .onChange(of: store.data.activeTimetableID) { _, _ in
                 anchorDate = initialDateForActiveTimetable()
+                cancelFreeSelection()
             }
-            .sheet(isPresented: $showBatchAdd) {
+            .sheet(isPresented: $showBatchAdd, onDismiss: {
+                batchSeed = nil
+            }) {
                 BatchAddView(
-                    defaultWeekStart: weekStart,
-                    defaultWeekday: defaultWeekday,
+                    defaultWeekStart: batchSeed?.weekStart ?? weekStart,
+                    defaultWeekday: batchSeed?.weekday ?? defaultWeekday,
+                    defaultStartMinutes: batchSeed?.startMinutes,
+                    defaultDurationMinutes: batchSeed?.durationMinutes,
                     onSaved: { firstDate in
                         anchorDate = firstDate
                     }
@@ -139,6 +187,16 @@ struct ScheduleView: View {
             .sheet(item: $singleDraft) { draft in
                 SessionFormView(initialDate: draft.date, initialPeriod: draft.period)
                     .environmentObject(store)
+            }
+            .sheet(isPresented: $showFreeAdd) {
+                FreeAddView(
+                    slots: sortedSelectedFreeSlots,
+                    onSaved: { firstDate in
+                        anchorDate = firstDate
+                        cancelFreeSelection()
+                    }
+                )
+                .environmentObject(store)
             }
             .sheet(isPresented: $showSettings, onDismiss: {
                 ensureAnchorInRange()
@@ -223,9 +281,9 @@ struct ScheduleView: View {
 
     private func gridHeight(for proxy: GeometryProxy) -> CGFloat {
         if isWide {
-            return min(820, max(540, proxy.size.height - 260))
+            return min(820, max(520, proxy.size.height - 280))
         }
-        return max(430, proxy.size.height - 256)
+        return max(400, proxy.size.height - 280)
     }
 
     private func timetableArea(height: CGFloat) -> some View {
@@ -240,11 +298,21 @@ struct ScheduleView: View {
                 store.price(for: session)
             },
             onTapSession: { session in
+                guard !isFreeSelecting else { return }
                 editingSession = session
             },
             onTapEmpty: { date, period in
-                singleDraft = SingleSessionDraft(date: date, period: period)
-            }
+                if isFreeSelecting {
+                    toggleFreeSlot(date: date, period: period)
+                } else {
+                    pendingCell = PendingCell(date: date, period: period)
+                    withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
+                        showAddChoice = true
+                    }
+                }
+            },
+            selectingSlots: isFreeSelecting,
+            selectedSlotKeys: selectedFreeSlotKeys
         )
         .frame(height: height)
         .contentShape(Rectangle())
@@ -341,31 +409,106 @@ struct ScheduleView: View {
         .disabled(!isEnabled)
     }
 
+    @ViewBuilder
     private var summaryLine: some View {
-        HStack(spacing: 6) {
-            Text("第\(weekNumber)周 / 共\(timetable.totalWeeks)周")
-                .font(.system(size: 11.5, weight: .bold, design: .rounded))
-                .foregroundStyle(Theme.ink.opacity(0.86))
-                .monospacedDigit()
+        if isFreeSelecting {
+            HStack(spacing: 6) {
+                Image(systemName: "hand.tap.fill")
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundStyle(Theme.accent)
 
-            if !sessionsThisWeek.isEmpty {
-                Text("· 本周 \(sessionsThisWeek.count) 节")
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(Theme.textSecondary)
+                Text("自由添加：点空白格勾选，可左右滑周继续选")
+                    .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                    .foregroundStyle(Theme.ink.opacity(0.90))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.72)
+
+                Spacer(minLength: 4)
+
+                Text("已选 \(selectedFreeSlots.count) 节")
+                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                    .foregroundStyle(Theme.accentDeep)
+                    .monospacedDigit()
             }
+            .padding(.horizontal, 2)
+        } else {
+            HStack(spacing: 6) {
+                Text("第\(weekNumber)周 / 共\(timetable.totalWeeks)周")
+                    .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                    .foregroundStyle(Theme.ink.opacity(0.86))
+                    .monospacedDigit()
 
-            Spacer(minLength: 0)
+                if !sessionsThisWeek.isEmpty {
+                    Text("· 本周 \(sessionsThisWeek.count) 节")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(Theme.textSecondary)
+                }
 
-            Image(systemName: "arrow.left.arrow.right")
-                .font(.system(size: 9.5, weight: .bold))
-                .foregroundStyle(Theme.textSecondary)
-            Text("左右滑动课表切换周")
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(Theme.textSecondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
+                Spacer(minLength: 0)
+
+                Image(systemName: "arrow.left.arrow.right")
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundStyle(Theme.textSecondary)
+                Text("左右滑动课表切换周")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(Theme.textSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+            .padding(.horizontal, 2)
         }
-        .padding(.horizontal, 2)
+    }
+
+    private var freeSelectionBar: some View {
+        HStack(spacing: 8) {
+            Button {
+                cancelFreeSelection()
+            } label: {
+                Text("取消")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(Theme.ink)
+                    .frame(width: 76, height: 46)
+                    .background(
+                        RoundedRectangle(cornerRadius: 15, style: .continuous)
+                            .fill(Theme.surface)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 15, style: .continuous)
+                            .stroke(Theme.line, lineWidth: 1)
+                    )
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                guard !selectedFreeSlots.isEmpty else { return }
+                showFreeAdd = true
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 15, weight: .bold))
+                    Text(selectedFreeSlots.isEmpty ? "请先点选空白格" : "下一步 · 已选 \(selectedFreeSlots.count) 节")
+                        .font(.system(size: 14.5, weight: .bold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+                .foregroundStyle(Color.white)
+                .frame(maxWidth: .infinity)
+                .frame(height: 46)
+                .background(
+                    RoundedRectangle(cornerRadius: 15, style: .continuous)
+                        .fill(selectedFreeSlots.isEmpty ? Theme.textSecondary.opacity(0.45) : Theme.ink)
+                )
+                .shadow(
+                    color: selectedFreeSlots.isEmpty ? Color.clear : Theme.ink.opacity(0.18),
+                    radius: 8,
+                    x: 0,
+                    y: 4
+                )
+            }
+            .buttonStyle(.plain)
+            .disabled(selectedFreeSlots.isEmpty)
+        }
+        .padding(.top, 2)
     }
 
     // MARK: - Bottom actions
@@ -441,12 +584,13 @@ struct ScheduleView: View {
                 }
 
             AddCourseMethodOverlay(
-                dateText: selectedDateText,
-                weekdayText: selectedWeekdayText,
-                timeText: defaultStartTimeText,
+                dateText: pendingDateText,
+                weekdayText: pendingWeekdayText,
+                timeText: pendingTimeText,
                 onClose: { hideAddChoice() },
                 onSingle: { chooseSingle() },
-                onBatch: { chooseBatch() }
+                onBatch: { chooseBatch() },
+                onFree: { chooseFree() }
             )
             .transition(.move(edge: .bottom).combined(with: .opacity))
         }
@@ -455,6 +599,7 @@ struct ScheduleView: View {
     }
 
     private func presentAddChoice() {
+        pendingCell = nil
         withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
             showAddChoice = true
         }
@@ -467,8 +612,12 @@ struct ScheduleView: View {
     }
 
     private func chooseSingle() {
-        let period = defaultPeriod ?? PeriodSlot(startMinutes: 19 * 60, endMinutes: 21 * 60)
-        let draft = SingleSessionDraft(date: anchorDate, period: period)
+        let context = pendingCell
+        let date = context?.date ?? anchorDate
+        let period = context?.period ?? defaultPeriod ?? PeriodSlot(startMinutes: 19 * 60, endMinutes: 21 * 60)
+        let draft = SingleSessionDraft(date: date, period: period)
+        cancelFreeSelection()
+        pendingCell = nil
         hideAddChoice()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
             singleDraft = draft
@@ -476,10 +625,63 @@ struct ScheduleView: View {
     }
 
     private func chooseBatch() {
+        let context = pendingCell
+        let targetDate = context?.date ?? anchorDate
+        let period = context?.period ?? defaultPeriod ?? PeriodSlot(startMinutes: 19 * 60, endMinutes: 21 * 60)
+        let seed = BatchSeed(
+            weekStart: ScheduleEngine.startOfWeek(for: targetDate),
+            weekday: max(1, min(7, ScheduleEngine.weekdayIndex(for: targetDate))),
+            startMinutes: period.startMinutes,
+            durationMinutes: max(60, period.endMinutes - period.startMinutes)
+        )
+        cancelFreeSelection()
+        pendingCell = nil
         hideAddChoice()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
+            batchSeed = seed
             showBatchAdd = true
         }
+    }
+
+    private func chooseFree() {
+        let context = pendingCell
+        cancelFreeSelection()
+        pendingCell = nil
+        hideAddChoice()
+        if let context {
+            let slot = FreeSlot(
+                dateKey: ScheduleEngine.dateKey(from: context.date),
+                periodID: context.period.id,
+                startMinutes: context.period.startMinutes,
+                endMinutes: context.period.endMinutes
+            )
+            selectedFreeSlots = [slot]
+        }
+        withAnimation(.easeInOut(duration: 0.18)) {
+            isFreeSelecting = true
+        }
+    }
+
+    private func toggleFreeSlot(date: Date, period: PeriodSlot) {
+        let slot = FreeSlot(
+            dateKey: ScheduleEngine.dateKey(from: date),
+            periodID: period.id,
+            startMinutes: period.startMinutes,
+            endMinutes: period.endMinutes
+        )
+        if let index = selectedFreeSlots.firstIndex(where: { $0.key == slot.key }) {
+            selectedFreeSlots.remove(at: index)
+        } else {
+            selectedFreeSlots.append(slot)
+        }
+    }
+
+    private func cancelFreeSelection() {
+        withAnimation(.easeInOut(duration: 0.16)) {
+            isFreeSelecting = false
+        }
+        selectedFreeSlots.removeAll()
+        showFreeAdd = false
     }
 
     // MARK: - Navigation actions
@@ -536,6 +738,7 @@ private struct AddCourseMethodOverlay: View {
     let onClose: () -> Void
     let onSingle: () -> Void
     let onBatch: () -> Void
+    let onFree: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {
@@ -566,28 +769,38 @@ private struct AddCourseMethodOverlay: View {
             }
 
             optionRow(
+                icon: "arrow.triangle.2.circlepath",
+                title: "每周固定 · 批量添加",
+                badge: "推荐",
+                subtitle: "每周\(weekdayText) \(timeText) 都是这个学生的课，可勾选本学期任意周次，放假那周不勾即可。",
+                highlighted: true,
+                action: onBatch
+            )
+
+            optionRow(
                 icon: "calendar.badge.plus",
-                title: "仅添加这一节",
+                title: "仅添加本周（单节）",
                 badge: "单节",
-                subtitle: "只排 \(dateText) \(weekdayText) 这一个时间段，适合临时加课或调课。",
+                subtitle: "只排 \(dateText) \(weekdayText) \(timeText) 这一节，适合临时加课或调课。",
                 highlighted: false,
                 action: onSingle
             )
 
             optionRow(
-                icon: "arrow.triangle.2.circlepath",
-                title: "每周固定 · 批量添加",
-                badge: "推荐",
-                subtitle: "每周\(weekdayText) \(timeText) 都是这个学生的课，可一次勾选多周生成。",
-                highlighted: true,
-                action: onBatch
+                icon: "checklist",
+                title: "自由添加（课表勾选）",
+                badge: "假期连上",
+                subtitle: "进入勾选模式，直接在课表上点选多个空格；可以左右滑周继续选，适合国庆、寒暑假每天连上。",
+                highlighted: false,
+                action: onFree
             )
 
             HStack(spacing: 6) {
                 Image(systemName: "info.circle")
                     .font(.system(size: 11, weight: .semibold))
-                Text("点课表里的空白格，也可以直接进入「仅这一节」。")
+                Text("点课表上的空白格会自动带上那一格的时间；从下方「添加课程」进入则用默认时间。")
                     .font(.system(size: 10.5, weight: .medium))
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .foregroundStyle(Theme.textSecondary)
             .padding(.top, 1)

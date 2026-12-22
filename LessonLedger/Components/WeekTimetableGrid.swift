@@ -12,6 +12,8 @@ struct WeekTimetableGrid: View {
     var priceFor: (CourseSession) -> Decimal = { _ in .zero }
     var onTapSession: (CourseSession) -> Void = { _ in }
     var onTapEmpty: (Date, PeriodSlot) -> Void = { _, _ in }
+    var selectingSlots: Bool = false
+    var selectedSlotKeys: Set<String> = []
 
     private var isWide: Bool { sizeClass == .regular }
     private var axisWidth: CGFloat { isWide ? 54 : 38 }
@@ -152,6 +154,8 @@ struct WeekTimetableGrid: View {
 
     private func cell(date: Date, period: PeriodSlot) -> some View {
         let dateKey = ScheduleEngine.dateKey(from: date)
+        let slotKey = "\(dateKey)|\(period.id.uuidString)"
+        let isSelectedSlot = selectedSlotKeys.contains(slotKey)
         let matches = sessions
             .filter { $0.date == dateKey && $0.periodID == period.id }
             .sorted { $0.startMinutes < $1.startMinutes }
@@ -175,12 +179,38 @@ struct WeekTimetableGrid: View {
                 Button {
                     onTapEmpty(date, period)
                 } label: {
-                    Rectangle()
-                        .fill(Color.clear)
-                        .contentShape(Rectangle())
+                    ZStack {
+                        Rectangle()
+                            .fill(isSelectedSlot ? Theme.ink.opacity(0.10) : Color.clear)
+
+                        if selectingSlots {
+                            RoundedRectangle(cornerRadius: isWide ? 12 : 9, style: .continuous)
+                                .stroke(
+                                    isSelectedSlot ? Theme.ink : Theme.accent.opacity(0.48),
+                                    style: StrokeStyle(
+                                        lineWidth: isSelectedSlot ? 2 : 1.2,
+                                        dash: isSelectedSlot ? [] : [4, 3]
+                                    )
+                                )
+                                .padding(isWide ? 5 : 3)
+
+                            if isSelectedSlot {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(.system(size: isWide ? 20 : 15, weight: .bold))
+                                    .foregroundStyle(Theme.ink)
+                                    .padding(isWide ? 10 : 6)
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                            }
+                        }
+                    }
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("添加课程，\(ScheduleEngine.hyphenDate(date)) \(ScheduleEngine.timeText(minutes: period.startMinutes))")
+                .accessibilityLabel(
+                    selectingSlots
+                    ? (isSelectedSlot ? "取消选择" : "选择") + "，\(ScheduleEngine.hyphenDate(date)) \(ScheduleEngine.timeText(minutes: period.startMinutes))"
+                    : "添加课程，\(ScheduleEngine.hyphenDate(date)) \(ScheduleEngine.timeText(minutes: period.startMinutes))"
+                )
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

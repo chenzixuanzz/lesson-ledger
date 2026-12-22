@@ -15,25 +15,29 @@ struct RootView: View {
         ZStack {
             Theme.paper.ignoresSafeArea()
 
-            switch selectedTab {
-            case .schedule:
-                ScheduleView(onOpenInstitutions: {
-                    withAnimation(.easeInOut(duration: 0.16)) {
-                        selectedTab = .institutions
+            VStack(spacing: 0) {
+                Group {
+                    switch selectedTab {
+                    case .schedule:
+                        ScheduleView(onOpenInstitutions: {
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                selectedTab = .institutions
+                            }
+                        })
+                    case .institutions:
+                        InstitutionsView()
+                    case .more:
+                        MoreView(onOpenInstitutions: {
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                selectedTab = .institutions
+                            }
+                        })
                     }
-                })
-            case .institutions:
-                InstitutionsView()
-            case .more:
-                MoreView(onOpenInstitutions: {
-                    withAnimation(.easeInOut(duration: 0.16)) {
-                        selectedTab = .institutions
-                    }
-                })
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                tabBar
             }
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            tabBar
         }
         .onAppear {
             store.syncNow()
