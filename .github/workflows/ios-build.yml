@@ -1,0 +1,47 @@
+name: iOS Build Check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ios-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        env:
+          BUNDLE_ID: ${{ vars.APP_BUNDLE_ID }}
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          BUNDLE_ID="${BUNDLE_ID:-com.lessonledger.teacher}"
+          TEAM_ID="${TEAM_ID:-ABCDE12345}"
+          sed -i '' "s|__BUNDLE_ID__|${BUNDLE_ID}|g" project.yml
+          sed -i '' "s|__DEVELOPMENT_TEAM__|${TEAM_ID}|g" project.yml
+          xcodegen generate
+
+      - name: Build for iOS Simulator (no signing)
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project LessonLedger.xcodeproj \
+            -scheme LessonLedger \
+            -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO \
+            build

@@ -1,0 +1,13 @@
+.DS_Store
+build/
+DerivedData/
+LessonLedger.xcodeproj/
+*.xcuserstate
+*.xcworkspace/xcuserdata/
+xcuserdata/
+*.p8
+*.p12
+*.mobileprovision
+*.cer
+AuthKey_*.p8
+ExportOptions.plist

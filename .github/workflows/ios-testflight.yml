@@ -1,0 +1,171 @@
+name: iOS TestFlight
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+concurrency:
+  group: ios-testflight-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: macos-latest
+    env:
+      APP_VERSION: 1.0.0
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate configuration
+        env:
+          BUNDLE_ID: ${{ vars.APP_BUNDLE_ID }}
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          missing=0
+          [ -n "${BUNDLE_ID:-}" ] || { echo "::error::Missing repository variable APP_BUNDLE_ID"; missing=1; }
+          [ -n "${TEAM_ID:-}" ] || { echo "::error::Missing secret APPLE_TEAM_ID"; missing=1; }
+          [ -n "${ASC_KEY_ID:-}" ] || { echo "::error::Missing secret ASC_KEY_ID"; missing=1; }
+          [ -n "${ASC_ISSUER_ID:-}" ] || { echo "::error::Missing secret ASC_ISSUER_ID"; missing=1; }
+          [ -n "${ASC_PRIVATE_KEY:-}" ] || { echo "::error::Missing secret ASC_PRIVATE_KEY"; missing=1; }
+          if [ "$missing" -ne 0 ]; then
+            exit 1
+          fi
+          case "$BUNDLE_ID" in
+            *[!A-Za-z0-9.-]*)
+              echo "::error::APP_BUNDLE_ID may only contain letters, numbers, hyphens and periods"
+              exit 1
+              ;;
+          esac
+          echo "Bundle ID: $BUNDLE_ID"
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        env:
+          BUNDLE_ID: ${{ vars.APP_BUNDLE_ID }}
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          sed -i '' "s|__BUNDLE_ID__|${BUNDLE_ID}|g" project.yml
+          sed -i '' "s|__DEVELOPMENT_TEAM__|${TEAM_ID}|g" project.yml
+          xcodegen generate
+
+      - name: Install App Store Connect API key
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          KEY_DIR="$HOME/.appstoreconnect/private_keys"
+          mkdir -p "$KEY_DIR"
+          KEY_FILE="$KEY_DIR/AuthKey_${ASC_KEY_ID}.p8"
+          printf '%s\n' "$ASC_PRIVATE_KEY" \
+            | tr -d '\r' \
+            | awk 'NF { $1 = $1; print }' > "$KEY_FILE"
+          chmod 600 "$KEY_FILE"
+
+          first_line="$(head -n 1 "$KEY_FILE")"
+          last_line="$(tail -n 1 "$KEY_FILE")"
+          if [ "$first_line" != "-----BEGIN PRIVATE KEY-----" ]; then
+            echo "::error::ASC_PRIVATE_KEY must start with -----BEGIN PRIVATE KEY-----"
+            exit 1
+          fi
+          if [ "$last_line" != "-----END PRIVATE KEY-----" ]; then
+            echo "::error::ASC_PRIVATE_KEY must end with -----END PRIVATE KEY-----"
+            exit 1
+          fi
+          echo "ASC_KEY_FILE=$KEY_FILE" >> "$GITHUB_ENV"
+
+      - name: Archive app
+        env:
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          xcodebuild archive \
+            -project LessonLedger.xcodeproj \
+            -scheme LessonLedger \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/LessonLedger.xcarchive" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$ASC_KEY_FILE" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            DEVELOPMENT_TEAM="$TEAM_ID" \
+            CODE_SIGN_STYLE=Automatic \
+            CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
+            MARKETING_VERSION="$APP_VERSION"
+
+      - name: Verify archived app
+        run: |
+          set -euo pipefail
+          APP_PATH="$(find "$RUNNER_TEMP/LessonLedger.xcarchive/Products/Applications" -maxdepth 1 -name '*.app' | head -n 1)"
+          if [ -z "$APP_PATH" ] || [ ! -d "$APP_PATH" ]; then
+            echo "::error::No .app found inside the archive"
+            exit 1
+          fi
+          echo "App bundle: $APP_PATH"
+          for key in CFBundleIdentifier CFBundleShortVersionString CFBundleVersion MinimumOSVersion; do
+            printf '%-30s = ' "$key"
+            /usr/libexec/PlistBuddy -c "Print :$key" "$APP_PATH/Info.plist"
+          done
+
+      - name: Export and upload to TestFlight
+        env:
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          EXPORT_PLIST="$RUNNER_TEMP/ExportOptions.plist"
+          cat > "$EXPORT_PLIST" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key>
+            <string>app-store-connect</string>
+            <key>destination</key>
+            <string>upload</string>
+            <key>signingStyle</key>
+            <string>automatic</string>
+            <key>teamID</key>
+            <string>${TEAM_ID}</string>
+            <key>uploadSymbols</key>
+            <true/>
+            <key>manageAppVersionAndBuildNumber</key>
+            <false/>
+          </dict>
+          </plist>
+          EOF
+          plutil -lint "$EXPORT_PLIST"
+
+          mkdir -p "$RUNNER_TEMP/export"
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/LessonLedger.xcarchive" \
+            -exportOptionsPlist "$EXPORT_PLIST" \
+            -exportPath "$RUNNER_TEMP/export" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$ASC_KEY_FILE" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+
+      - name: Remove API key
+        if: always()
+        run: rm -rf "$HOME/.appstoreconnect/private_keys"
