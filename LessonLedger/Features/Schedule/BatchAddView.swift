@@ -136,7 +136,6 @@ struct BatchAddView: View {
                         weeksCard
                         lessonCard
                         previewCard
-                    }
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 14)
