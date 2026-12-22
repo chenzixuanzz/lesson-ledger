@@ -11,6 +11,7 @@ struct StudentFormView: View {
     @State private var priceText: String
     @State private var institutionID: UUID?
     @State private var privatePayday: Payday
+    @State private var colorIndex: Int
     @State private var showError = false
     @State private var errorMessage = ""
     @State private var showDeleteConfirm = false
@@ -29,6 +30,17 @@ struct StudentFormView: View {
         _priceText = State(initialValue: student.map { ScheduleEngine.plainString($0.pricePerLesson) } ?? "")
         _institutionID = State(initialValue: student?.institutionID)
         _privatePayday = State(initialValue: student?.effectivePayday ?? .first)
+        let initialColor: Int
+        if let student {
+            initialColor = student.colorIndex ?? Theme.stableColorIndex(for: student.name)
+        } else {
+            initialColor = Int.random(in: 0..<Theme.institutionPalette.count)
+        }
+        _colorIndex = State(initialValue: initialColor)
+    }
+
+    private var colorColumns: [GridItem] {
+        Array(repeating: GridItem(.flexible(), spacing: 8), count: 6)
     }
 
     private var selectedInstitution: Institution? {
@@ -99,6 +111,21 @@ struct StudentFormView: View {
                                 .font(.caption)
                                 .foregroundStyle(Theme.textSecondary)
                                 .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+
+                    FormCard("课表颜色") {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("选一个显眼的颜色，课表里这位学生的课就用这个颜色；可以随时回来更换。")
+                                .font(.caption)
+                                .foregroundStyle(Theme.textSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+
+                            LazyVGrid(columns: colorColumns, spacing: 9) {
+                                ForEach(0..<Theme.institutionPalette.count, id: \.self) { index in
+                                    studentColorButton(index)
+                                }
+                            }
                         }
                     }
 
@@ -283,6 +310,36 @@ struct StudentFormView: View {
         .buttonStyle(.plain)
     }
 
+    private func studentColorButton(_ index: Int) -> some View {
+        let selected = colorIndex == index
+        let color = Theme.institutionColor(index)
+        return Button {
+            withAnimation(.easeInOut(duration: 0.12)) {
+                colorIndex = index
+            }
+        } label: {
+            ZStack {
+                Circle()
+                    .fill(color)
+                    .frame(width: 36, height: 36)
+                    .overlay(
+                        Circle()
+                            .stroke(Color.white, lineWidth: selected ? 3 : 0)
+                    )
+                    .shadow(color: color.opacity(0.25), radius: selected ? 4 : 1, x: 0, y: 1)
+
+                if selected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 13, weight: .heavy))
+                        .foregroundStyle(Color.white)
+                }
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("颜色 \(index + 1)\(selected ? "，已选中" : "")")
+    }
+
     private func paydayButton(_ option: Payday) -> some View {
         let isSelected = privatePayday == option
         return Button {
@@ -346,7 +403,8 @@ struct StudentFormView: View {
             name: trimmedName,
             grade: trimmedGrade.isEmpty ? nil : trimmedGrade,
             pricePerLesson: price,
-            privatePayday: institutionID == nil ? privatePayday : nil
+            privatePayday: institutionID == nil ? privatePayday : nil,
+            colorIndex: colorIndex
         )
         store.saveStudent(saved)
         dismiss()

@@ -53,7 +53,7 @@ struct InstitutionFormView: View {
     }
 
     private var colorColumns: [GridItem] {
-        Array(repeating: GridItem(.flexible(), spacing: 8), count: 7)
+        Array(repeating: GridItem(.flexible(), spacing: 8), count: 6)
     }
 
     private var linkedSessionCount: Int {
@@ -110,7 +110,7 @@ struct InstitutionFormView: View {
                                 colorButton(index)
                             }
                         }
-                        Text("课表中的课程格会使用机构颜色，方便一眼看出要去哪家机构。")
+                        Text("挂靠在本机构、且没有单独选颜色的学生，课表里会跟着机构颜色；学生也可以在「编辑学生」里单独选颜色。")
                             .font(.caption)
                             .foregroundStyle(Theme.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)

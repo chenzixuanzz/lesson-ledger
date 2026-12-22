@@ -11,6 +11,13 @@ private struct PendingCell {
     let period: PeriodSlot
 }
 
+private struct RescheduleTarget: Identifiable {
+    let id = UUID()
+    let session: CourseSession
+    let date: Date
+    let period: PeriodSlot
+}
+
 private struct BatchSeed: Identifiable {
     let id = UUID()
     let date: Date
@@ -33,7 +40,9 @@ struct ScheduleView: View {
     @State private var editingSession: CourseSession?
     @State private var actionSession: CourseSession?
     @State private var showSessionActions = false
-    @State private var rescheduleSession: CourseSession?
+    @State private var reschedulingSession: CourseSession?
+    @State private var isRescheduling = false
+    @State private var rescheduleTarget: RescheduleTarget?
     @State private var batchTimeSession: CourseSession?
     @State private var singleDraft: SingleSessionDraft?
     @State private var showSettings = false
@@ -138,14 +147,16 @@ struct ScheduleView: View {
                                 timetableArea(height: gridHeight(for: proxy))
                                 weekNavigator
                                 summaryLine
-                                if isFreeSelecting {
+                                if isRescheduling {
+                                    rescheduleSelectionBar
+                                } else if isFreeSelecting {
                                     freeSelectionBar
                                 } else {
                                     actionRow
                                 }
                             }
                         }
-                        .padding(.horizontal, isWide ? 28 : 14)
+                        .padding(.horizontal, isWide ? 24 : 10)
                         .padding(.top, 4)
                         .padding(.bottom, 14)
                         .frame(maxWidth: 1120)
@@ -175,6 +186,7 @@ struct ScheduleView: View {
             .onChange(of: store.data.activeTimetableID) { _, _ in
                 anchorDate = initialDateForActiveTimetable()
                 cancelFreeSelection()
+                cancelRescheduleSelection()
                 hideSessionActions(immediately: true)
             }
             .sheet(item: $batchSeed) { seed in
@@ -194,9 +206,11 @@ struct ScheduleView: View {
                 SessionFormView(session: session)
                     .environmentObject(store)
             }
-            .sheet(item: $rescheduleSession) { session in
+            .sheet(item: $rescheduleTarget) { target in
                 RescheduleView(
-                    session: session,
+                    session: target.session,
+                    initialDate: target.date,
+                    initialPeriod: target.period,
                     onMoved: { newDate in
                         anchorDate = newDate
                     }
@@ -321,12 +335,13 @@ struct ScheduleView: View {
             sessions: sessionsThisWeek,
             periods: store.data.periods,
             institutions: store.data.institutions,
+            students: store.data.students,
             showsPrice: store.data.scheduleShowsPrice,
             priceFor: { session in
                 store.price(for: session)
             },
             onTapSession: { session in
-                guard !isFreeSelecting else { return }
+                guard !isFreeSelecting, !isRescheduling else { return }
                 hideAddChoice()
                 actionSession = session
                 withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
@@ -334,7 +349,9 @@ struct ScheduleView: View {
                 }
             },
             onTapEmpty: { date, period in
-                if isFreeSelecting {
+                if isRescheduling {
+                    chooseRescheduleTarget(date: date, period: period)
+                } else if isFreeSelecting {
                     toggleFreeSlot(date: date, period: period)
                 } else {
                     pendingCell = PendingCell(date: date, period: period)
@@ -343,7 +360,7 @@ struct ScheduleView: View {
                     }
                 }
             },
-            selectingSlots: isFreeSelecting,
+            selectingSlots: isFreeSelecting || isRescheduling,
             selectedSlotKeys: selectedFreeSlotKeys
         )
         .frame(height: height)
@@ -443,7 +460,30 @@ struct ScheduleView: View {
 
     @ViewBuilder
     private var summaryLine: some View {
-        if isFreeSelecting {
+        if isRescheduling {
+            HStack(spacing: 6) {
+                Image(systemName: "hand.tap.fill")
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundStyle(Theme.accent)
+
+                Text("调课：点空白格选新时间，可左右滑周")
+                    .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                    .foregroundStyle(Theme.ink.opacity(0.90))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.72)
+
+                Spacer(minLength: 4)
+
+                if let session = reschedulingSession {
+                    Text(session.studentName)
+                        .font(.system(size: 11, weight: .bold, design: .rounded))
+                        .foregroundStyle(Theme.accentDeep)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                }
+            }
+            .padding(.horizontal, 2)
+        } else if isFreeSelecting {
             HStack(spacing: 6) {
                 Image(systemName: "hand.tap.fill")
                     .font(.system(size: 10.5, weight: .bold))
@@ -489,6 +529,53 @@ struct ScheduleView: View {
             }
             .padding(.horizontal, 2)
         }
+    }
+
+    private var rescheduleSelectionBar: some View {
+        HStack(spacing: 8) {
+            Button {
+                cancelRescheduleSelection()
+            } label: {
+                Text("取消")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(Theme.ink)
+                    .frame(width: 76, height: 46)
+                    .background(
+                        RoundedRectangle(cornerRadius: 15, style: .continuous)
+                            .fill(Theme.surface)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 15, style: .continuous)
+                            .stroke(Theme.line, lineWidth: 1)
+                    )
+            }
+            .buttonStyle(.plain)
+
+            HStack(spacing: 6) {
+                Image(systemName: "hand.tap.fill")
+                    .font(.system(size: 15, weight: .bold))
+                Text(rescheduleBarTitle)
+                    .font(.system(size: 14.5, weight: .bold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.72)
+            }
+            .foregroundStyle(Color.white)
+            .frame(maxWidth: .infinity)
+            .frame(height: 46)
+            .background(
+                RoundedRectangle(cornerRadius: 15, style: .continuous)
+                    .fill(Theme.ink)
+            )
+            .shadow(color: Theme.ink.opacity(0.18), radius: 8, x: 0, y: 4)
+        }
+        .padding(.top, 2)
+    }
+
+    private var rescheduleBarTitle: String {
+        if let name = reschedulingSession?.studentName, !name.isEmpty {
+            return "点空白格 · 给「\(name)」调课"
+        }
+        return "请点一个空白格作为新时间"
     }
 
     private var freeSelectionBar: some View {
@@ -631,6 +718,7 @@ struct ScheduleView: View {
     }
 
     private func presentAddChoice() {
+        cancelRescheduleSelection()
         pendingCell = nil
         withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
             showAddChoice = true
@@ -686,9 +774,27 @@ struct ScheduleView: View {
 
     private func chooseReschedule(_ session: CourseSession) {
         hideSessionActions()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
-            rescheduleSession = session
+        cancelFreeSelection()
+        reschedulingSession = session
+        withAnimation(.easeInOut(duration: 0.18)) {
+            isRescheduling = true
         }
+    }
+
+    private func chooseRescheduleTarget(date: Date, period: PeriodSlot) {
+        guard let session = reschedulingSession else { return }
+        let target = RescheduleTarget(session: session, date: date, period: period)
+        cancelRescheduleSelection()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
+            rescheduleTarget = target
+        }
+    }
+
+    private func cancelRescheduleSelection() {
+        withAnimation(.easeInOut(duration: 0.16)) {
+            isRescheduling = false
+        }
+        reschedulingSession = nil
     }
 
     private func chooseBatchTime(_ session: CourseSession) {
@@ -1033,9 +1139,9 @@ private struct SessionActionOverlay: View {
 
             optionRow(
                 icon: "clock.arrow.circlepath",
-                title: "只调这一节时间",
-                badge: "单节调课",
-                subtitle: "只改这一节：迟到推迟 20 分钟、临时换个时间补课都行；原时间会自动空出来，其他周的固定课不受影响。",
+                title: "调课",
+                badge: "选格子挪课",
+                subtitle: "进入课表，直接在表格上点一个空白格作为新时间（可左右滑周），再在弹出的页面里调几小时、几点到几点；只改这一节。",
                 highlighted: true,
                 action: onReschedule
             )
@@ -1063,7 +1169,7 @@ private struct SessionActionOverlay: View {
             HStack(spacing: 6) {
                 Image(systemName: "info.circle")
                     .font(.system(size: 11, weight: .semibold))
-                Text("\(institutionName) · \(roomText) · 单节调课只影响这一节；整体调整会影响这个固定批次的全部课程。")
+                Text("\(institutionName) · \(roomText) · 调课只影响这一节；整体调整会影响这个固定批次的全部课程。")
                     .font(.system(size: 10.5, weight: .medium))
                     .fixedSize(horizontal: false, vertical: true)
             }

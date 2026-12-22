@@ -119,7 +119,7 @@ private struct IndependentStudentCard: View {
     let action: () -> Void
 
     private var color: Color {
-        Theme.institutionColor(5)
+        Theme.institutionColor(student.colorIndex ?? Theme.stableColorIndex(for: student.name))
     }
 
     var body: some View {

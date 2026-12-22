@@ -1,5 +1,11 @@
 import SwiftUI
 
+private struct RescheduleDurationOption: Identifiable {
+    let minutes: Int
+    let title: String
+    var id: Int { minutes }
+}
+
 struct RescheduleView: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
@@ -9,19 +15,55 @@ struct RescheduleView: View {
 
     @State private var selectedDate: Date
     @State private var startTime: Date
+    @State private var durationMinutes: Int
     @State private var showError = false
     @State private var errorMessage = ""
 
-    init(session: CourseSession, onMoved: @escaping (Date) -> Void) {
+    init(
+        session: CourseSession,
+        initialDate: Date? = nil,
+        initialPeriod: PeriodSlot? = nil,
+        onMoved: @escaping (Date) -> Void
+    ) {
         self.session = session
         self.onMoved = onMoved
-        let baseDate = ScheduleEngine.date(fromKey: session.date) ?? Date()
+        let baseDate = initialDate
+            ?? ScheduleEngine.date(fromKey: session.date)
+            ?? Date()
+        let startMinutes = initialPeriod?.startMinutes ?? session.startMinutes
         _selectedDate = State(initialValue: ScheduleEngine.startOfDay(baseDate))
-        _startTime = State(initialValue: ScheduleEngine.dateForTime(minutes: session.startMinutes))
+        _startTime = State(initialValue: ScheduleEngine.dateForTime(minutes: startMinutes))
+        _durationMinutes = State(initialValue: max(30, session.endMinutes - session.startMinutes))
     }
 
-    private var durationMinutes: Int {
+    private var originalDurationMinutes: Int {
         max(30, session.endMinutes - session.startMinutes)
+    }
+
+    private var durationChoices: [RescheduleDurationOption] {
+        var values = [60, 90, 120]
+        if !values.contains(originalDurationMinutes) {
+            values.append(originalDurationMinutes)
+        }
+        return values.sorted().map { minutes in
+            let title: String
+            switch minutes {
+            case 60:
+                title = "一小时"
+            case 90:
+                title = "一个半小时"
+            case 120:
+                title = "两小时"
+            default:
+                title = "原时长 \(ScheduleEngine.durationText(startMinutes: 0, endMinutes: minutes))"
+            }
+            return RescheduleDurationOption(minutes: minutes, title: title)
+        }
+    }
+
+    private var durationColumns: [GridItem] {
+        let count = durationChoices.count > 3 ? 2 : 3
+        return Array(repeating: GridItem(.flexible(), spacing: 8), count: count)
     }
 
     private var startMinutes: Int {
@@ -80,8 +122,12 @@ struct RescheduleView: View {
             || period.id != session.periodID
     }
 
+    private var timeFitsInDay: Bool {
+        startMinutes + durationMinutes <= 23 * 60 + 59
+    }
+
     private var canSubmit: Bool {
-        endMinutes > startMinutes && hasChanged && conflict == nil && targetPeriod != nil
+        timeFitsInDay && endMinutes > startMinutes && hasChanged && conflict == nil && targetPeriod != nil
     }
 
     private var institutionName: String {
@@ -122,8 +168,8 @@ struct RescheduleView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     SheetTopBar(
-                        title: "只调这一节时间",
-                        subtitle: "迟到推迟 20 分钟、临时换时间补课都行：只改这一节，其他周的固定课不受影响，原时间会自动空出来。"
+                        title: "调课 · 具体时间",
+                        subtitle: "已按你选中的格子带入日期和开始时间，可继续调课程时长和几点到几点；只改这一节，原时间会自动空出来。"
                     ) {
                         dismiss()
                     }
@@ -180,7 +226,7 @@ struct RescheduleView: View {
                     .fill(Theme.paper)
             )
 
-            Text("只调这一节时，学生、机构、教室名和课时费都不变，其他周的固定课也不受影响；课时费会按调课后的日期归属到对应的发薪周期。")
+            Text("调课时学生、机构、教室名都不变，其他周的固定课不受影响。只改时间且时长不变时，课时费不变；如果改了时长，会按每小时单价重新折算这一节的费用（本节单独固定价除外）；课时费按新日期归属到对应发薪周期。")
                 .font(.caption)
                 .foregroundStyle(Theme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -188,7 +234,7 @@ struct RescheduleView: View {
     }
 
     private var newTimeCard: some View {
-        FormCard("调到新时间") {
+        FormCard("具体时间：几小时、几点到几点") {
             HStack {
                 FieldLabel("新日期")
                 Spacer()
@@ -204,6 +250,22 @@ struct RescheduleView: View {
 
             Divider()
                 .overlay(Theme.line)
+
+            VStack(alignment: .leading, spacing: 7) {
+                FieldLabel("课程时长")
+                LazyVGrid(columns: durationColumns, spacing: 8) {
+                    ForEach(durationChoices) { choice in
+                        SelectionPill(
+                            title: choice.title,
+                            isSelected: durationMinutes == choice.minutes
+                        ) {
+                            withAnimation(.easeInOut(duration: 0.15)) {
+                                durationMinutes = choice.minutes
+                            }
+                        }
+                    }
+                }
+            }
 
             HStack {
                 FieldLabel("开始时间")
@@ -234,10 +296,17 @@ struct RescheduleView: View {
                     .foregroundStyle(Theme.textSecondary)
             }
 
-            Text("结束时间默认保持原课时长（\(ScheduleEngine.durationText(startMinutes: session.startMinutes, endMinutes: session.endMinutes))），选好新的开始时间会自动计算；也可以直接点「推迟 20 分钟 / 提前 20 分钟」。如需改时长或改价，请到「编辑课程详情」。")
+            Text("先选课程时长，再选开始时间，结束时间会自动算出几点到几点；也可以直接点「推迟 20 分钟 / 提前 20 分钟」。默认带入原课时长（\(ScheduleEngine.durationText(startMinutes: session.startMinutes, endMinutes: session.endMinutes))）。")
                 .font(.caption)
                 .foregroundStyle(Theme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
+
+            if !timeFitsInDay {
+                Text("开始时间太晚了，所选时长会超过 23:59，请把开始时间往前提或缩短课程时长。")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.danger)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             if let targetPeriod {
                 Text("将排入第\(targetPeriod.index + 1)节（\(ScheduleEngine.timeText(minutes: targetPeriod.period.startMinutes))–\(ScheduleEngine.timeText(minutes: targetPeriod.period.endMinutes))），课表格会显示新时间 \(newTimeText)。")
@@ -260,7 +329,7 @@ struct RescheduleView: View {
                 Image(systemName: "calendar.badge.clock")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(Theme.textSecondary)
-                Text("还没有改动。请选择新的日期或开始时间，原时间 \(originalDateTitle) \(originalTimeText) 会自动空出来。")
+                Text("还没有改动。请选择新的日期、时长或开始时间，原时间 \(originalDateTitle) \(originalTimeText) 会自动空出来。")
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(Theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -274,6 +343,26 @@ struct RescheduleView: View {
             .overlay(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
                     .stroke(Theme.line, lineWidth: 1)
+            )
+        } else if !timeFitsInDay {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Theme.danger)
+                Text("开始时间太晚了，所选时长会超过 23:59，请把开始时间往前提或缩短课程时长。")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Theme.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(Theme.dangerSoft)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .stroke(Theme.danger.opacity(0.25), lineWidth: 1)
             )
         } else if let conflict {
             HStack(alignment: .top, spacing: 10) {
@@ -378,7 +467,7 @@ struct RescheduleView: View {
                 .fill(Theme.line)
                 .frame(height: 1)
             PrimaryActionButton(
-                title: hasChanged ? "确认只改这一节时间" : "请选择新的日期或时间",
+                title: hasChanged ? "确认调课到这里" : "请选择新的日期、时长或时间",
                 isEnabled: canSubmit,
                 action: submit
             )
@@ -401,8 +490,8 @@ struct RescheduleView: View {
             fail("当前课表还没有可用时段，无法调课。")
             return
         }
-        guard endMinutes > startMinutes else {
-            fail("结束时间要晚于开始时间。")
+        guard timeFitsInDay, endMinutes > startMinutes else {
+            fail("开始时间太晚了，所选时长会超过 23:59，请把开始时间往前提或缩短课程时长。")
             return
         }
         guard hasChanged else {

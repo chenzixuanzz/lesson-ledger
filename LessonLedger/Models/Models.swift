@@ -38,6 +38,8 @@ struct Student: Identifiable, Codable, Hashable {
     var pricePerLesson: Decimal
     /// 独立学生自己的发薪日；挂靠机构的学生使用机构的发薪日。
     var privatePayday: Payday? = nil
+    /// 学生专属课表颜色；为空时挂靠学生跟随机构颜色，独立学生按姓名自动分配。
+    var colorIndex: Int? = nil
 
     var isIndependent: Bool {
         institutionID == nil

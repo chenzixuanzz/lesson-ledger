@@ -18,31 +18,53 @@ enum Theme {
     static let accentWarmLine = Color(hex: "#F0D5C5")
     static let blue = Color(hex: "#4E6797")
     static let blueSoft = Color(hex: "#E9EEF8")
-    static let gridLine = Color(hex: "#EDF0EA")
-    static let gridColumnLine = Color(hex: "#F0F2ED")
-    static let gridHeader = Color(hex: "#FBFCF9")
-    static let gridAxis = Color(hex: "#FCFDFB")
-    static let axisText = Color(hex: "#98A29C")
+    static let gridLine = Color(hex: "#E7EAE6")
+    static let gridColumnLine = Color(hex: "#E0E4E0")
+    static let gridRowLine = Color(hex: "#EEF0ED")
+    static let gridHeader = Color(hex: "#FFFFFF")
+    static let gridAxis = Color(hex: "#FFFFFF")
+    static let axisText = Color(hex: "#8B9590")
+    static let today = Color(hex: "#0E9C84")
+    static let tileTimeHeader = Color(hex: "#319BF0")
     static let success = Color(hex: "#2D7A5B")
     static let successSoft = Color(hex: "#E5F3EC")
     static let danger = Color(hex: "#C64545")
     static let dangerSoft = Color(hex: "#FBE8E6")
     static let shadow = Color.black.opacity(0.05)
 
-    /// 机构配色：全部使用足够深的色值，保证白色文字可读。
+    /// 课程与机构配色：多种高饱和明显色，白字在课表格中清晰可读。
     static let institutionPalette: [Color] = [
-        Color(hex: "#1F6B63"),
-        Color(hex: "#B95732"),
-        Color(hex: "#3E579E"),
-        Color(hex: "#78466E"),
-        Color(hex: "#627137"),
-        Color(hex: "#AA4258"),
-        Color(hex: "#8F6420")
+        Color(hex: "#E15D70"),
+        Color(hex: "#EF7A21"),
+        Color(hex: "#2F8F7B"),
+        Color(hex: "#2F3542"),
+        Color(hex: "#8878B8"),
+        Color(hex: "#2F8EDB"),
+        Color(hex: "#C9557F"),
+        Color(hex: "#D79A1E"),
+        Color(hex: "#269A88"),
+        Color(hex: "#4A67C7"),
+        Color(hex: "#A4599E"),
+        Color(hex: "#E2694F"),
+        Color(hex: "#5D7D3A"),
+        Color(hex: "#1B8FA3"),
+        Color(hex: "#9A6642"),
+        Color(hex: "#B93E56"),
+        Color(hex: "#4C5D75"),
+        Color(hex: "#7C5CC4")
     ]
 
     static func institutionColor(_ index: Int) -> Color {
         let safeIndex = abs(index) % institutionPalette.count
         return institutionPalette[safeIndex]
+    }
+
+    static func stableColorIndex(for key: String) -> Int {
+        guard !key.isEmpty else { return 0 }
+        let sum = key.unicodeScalars.reduce(0) { partial, scalar in
+            (partial &* 31 &+ Int(scalar.value)) & 0x7fffffff
+        }
+        return sum % institutionPalette.count
     }
 
     struct InstitutionTint {
@@ -51,16 +73,10 @@ enum Theme {
         let stroke: Color
     }
 
-    /// 课表浅色课程格：浅底 + 深色字 + 左侧色条，截图发给家长也清晰。
-    static let institutionTintPalette: [InstitutionTint] = [
-        InstitutionTint(fill: Color(hex: "#FBE9DF"), text: Color(hex: "#A84B22"), stroke: Color(hex: "#DE6B3B")),
-        InstitutionTint(fill: Color(hex: "#E5F3EC"), text: Color(hex: "#1F5C44"), stroke: Color(hex: "#2D7A5B")),
-        InstitutionTint(fill: Color(hex: "#E9EEF8"), text: Color(hex: "#344B76"), stroke: Color(hex: "#4E6797")),
-        InstitutionTint(fill: Color(hex: "#F3E9F1"), text: Color(hex: "#6A3B62"), stroke: Color(hex: "#78466E")),
-        InstitutionTint(fill: Color(hex: "#EEF1E2"), text: Color(hex: "#4F5D2B"), stroke: Color(hex: "#627137")),
-        InstitutionTint(fill: Color(hex: "#FBE7EB"), text: Color(hex: "#8A3446"), stroke: Color(hex: "#AA4258")),
-        InstitutionTint(fill: Color(hex: "#FBF0DD"), text: Color(hex: "#755016"), stroke: Color(hex: "#8F6420"))
-    ]
+    /// 课表高饱和课程格：彩色主体 + 顶部蓝色时间条 + 白字，接近截图中的分层样式。
+    static let institutionTintPalette: [InstitutionTint] = institutionPalette.map { color in
+        InstitutionTint(fill: color, text: Color.white, stroke: color)
+    }
 
     static func institutionTint(_ index: Int) -> InstitutionTint {
         let safeIndex = abs(index) % institutionTintPalette.count
