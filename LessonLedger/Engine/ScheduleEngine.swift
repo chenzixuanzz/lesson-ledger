@@ -61,7 +61,7 @@ enum ScheduleEngine {
     }
 
     static func weekNumber(for date: Date, semesterStartKey: String) -> Int {
-        guard let termStart = date(fromKey: semesterStartKey) else { return 1 }
+        guard let termStart = Self.date(fromKey: semesterStartKey) else { return 1 }
         let termMonday = startOfWeek(for: termStart)
         let targetMonday = startOfWeek(for: date)
         let days = calendar.dateComponents([.day], from: termMonday, to: targetMonday).day ?? 0
@@ -69,7 +69,7 @@ enum ScheduleEngine {
     }
 
     static func weekStart(forWeekNumber number: Int, semesterStartKey: String) -> Date? {
-        guard let termStart = date(fromKey: semesterStartKey) else { return nil }
+        guard let termStart = Self.date(fromKey: semesterStartKey) else { return nil }
         return addDays(startOfWeek(for: termStart), (number - 1) * 7)
     }
 
