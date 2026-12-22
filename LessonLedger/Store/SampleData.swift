@@ -24,7 +24,7 @@ enum SampleData {
         let termStartKey = ScheduleEngine.dateKey(from: termStart)
         let year = calendar.component(.year, from: currentMonday)
         let semesterName = "\(year)年秋"
-        let timetable = Timetable(name: semesterName, startDate: termStartKey, totalWeeks: 24)
+        let timetable = Timetable.withWeeks(name: semesterName, startDate: termStartKey, weeks: 24)
 
         let periods = [
             PeriodSlot(startMinutes: 8 * 60, endMinutes: 10 * 60),
@@ -92,6 +92,7 @@ enum SampleData {
                 let date = ScheduleEngine.addDays(weekStart, template.weekday - 1)
                 guard let period = ScheduleEngine.period(forStartMinutes: template.startMinutes, in: periods),
                       let student = studentByName[template.studentName] else { continue }
+                let sampleRooms = ["A102", "B203", "C305"]
                 let session = CourseSession(
                     batchID: UUID(),
                     date: ScheduleEngine.dateKey(from: date),
@@ -100,6 +101,7 @@ enum SampleData {
                     endMinutes: template.endMinutes,
                     institutionID: institutions[template.institutionIndex].id,
                     studentName: student.name,
+                    roomName: sampleRooms[template.institutionIndex],
                     customPrice: nil,
                     studentID: student.id,
                     timetableID: timetable.id

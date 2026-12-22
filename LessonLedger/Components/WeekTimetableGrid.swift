@@ -8,12 +8,14 @@ struct WeekTimetableGrid: View {
     let sessions: [CourseSession]
     let periods: [PeriodSlot]
     let institutions: [Institution]
+    var showsPrice: Bool = false
+    var priceFor: (CourseSession) -> Decimal = { _ in .zero }
     var onTapSession: (CourseSession) -> Void = { _ in }
     var onTapEmpty: (Date, PeriodSlot) -> Void = { _, _ in }
 
     private var isWide: Bool { sizeClass == .regular }
-    private var rowHeight: CGFloat { isWide ? 88 : 78 }
-    private var axisWidth: CGFloat { isWide ? 64 : 42 }
+    private var axisWidth: CGFloat { isWide ? 54 : 38 }
+    private var headerHeight: CGFloat { isWide ? 46 : 40 }
     private var dayDates: [Date] {
         (0..<7).map { ScheduleEngine.addDays(weekStart, $0) }
     }
@@ -27,108 +29,148 @@ struct WeekTimetableGrid: View {
         VStack(spacing: 0) {
             headerRow
 
-            ForEach(Array(periods.enumerated()), id: \.element.id) { index, period in
-                Divider()
-                    .background(Theme.line)
+            Rectangle()
+                .fill(Theme.line)
+                .frame(height: 1)
 
-                HStack(spacing: 0) {
-                    periodAxis(index: index + 1, period: period)
-                        .frame(width: axisWidth)
+            if periods.isEmpty {
+                VStack(spacing: 6) {
+                    Image(systemName: "clock")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(Theme.textSecondary)
+                    Text("还没有可排课的时段")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Theme.textPrimary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Theme.surface)
+            } else {
+                ForEach(Array(periods.enumerated()), id: \.element.id) { index, period in
+                    HStack(spacing: 0) {
+                        periodAxis(period: period)
+                            .frame(width: axisWidth)
 
-                    ForEach(Array(dayDates.enumerated()), id: \.offset) { dayIndex, date in
-                        if dayIndex > 0 {
-                            Rectangle()
-                                .fill(Theme.line)
-                                .frame(width: 1)
+                        ForEach(Array(dayDates.enumerated()), id: \.offset) { dayIndex, date in
+                            if dayIndex > 0 {
+                                Rectangle()
+                                    .fill(Theme.gridColumnLine)
+                                    .frame(width: 1)
+                            }
+                            cell(date: date, period: period)
                         }
-                        cell(date: date, period: period)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                    if index < periods.count - 1 {
+                        Rectangle()
+                            .fill(Theme.gridLine)
+                            .frame(height: 1)
                     }
                 }
-                .frame(height: rowHeight)
             }
         }
-        .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(Theme.surface)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(Theme.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
                 .stroke(Theme.line, lineWidth: 1)
         )
-        .shadow(color: Theme.shadow, radius: 10, x: 0, y: 4)
+        .shadow(color: Theme.ink.opacity(0.06), radius: 14, x: 0, y: 6)
     }
 
-    private var headerRow: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                Text("第\(weekNumber)周")
-                    .font(.system(size: isWide ? 12 : 10, weight: .bold, design: .rounded))
-                    .foregroundStyle(Theme.textSecondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.65)
-                    .frame(width: axisWidth)
+    // MARK: - Header
 
-                ForEach(Array(dayDates.enumerated()), id: \.offset) { index, date in
-                    dayHeader(date: date, name: weekdayNames[index])
-                        .frame(maxWidth: .infinity)
-                }
+    private var headerRow: some View {
+        HStack(spacing: 0) {
+            Image(systemName: "clock")
+                .font(.system(size: isWide ? 12 : 10.5, weight: .semibold))
+                .foregroundStyle(Theme.axisText.opacity(0.85))
+                .frame(width: axisWidth, height: headerHeight)
+                .background(Theme.gridHeader)
+
+            ForEach(Array(dayDates.enumerated()), id: \.offset) { index, date in
+                dayHeader(date: date, name: weekdayNames[index])
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .padding(.vertical, 8)
-            .background(Theme.surfaceMuted.opacity(0.72))
         }
+        .frame(height: headerHeight)
+        .background(Theme.gridHeader)
     }
 
     private func dayHeader(date: Date, name: String) -> some View {
-        let isToday = ScheduleEngine.calendar.isDate(date, inSameDayAs: Date())
+        let calendar = ScheduleEngine.calendar
+        let isToday = calendar.isDate(date, inSameDayAs: Date())
+        let weekday = calendar.component(.weekday, from: date)
+        let isWeekend = weekday == 1 || weekday == 7
+        let dayNumber = calendar.component(.day, from: date)
+
         return VStack(spacing: 1) {
-            Text(name)
-                .font(.system(size: isWide ? 13 : 11, weight: .bold))
-                .foregroundStyle(isToday ? Theme.success : Theme.textPrimary)
-            Text(ScheduleEngine.hyphenDate(date))
-                .font(.system(size: isWide ? 11 : 9, weight: .medium))
-                .monospacedDigit()
-                .foregroundStyle(isToday ? Theme.success : Theme.textSecondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
+            Text("周\(name)")
+                .font(.system(size: isWide ? 11 : 9, weight: .bold))
+                .foregroundStyle(isToday ? Theme.ink : (isWeekend ? Theme.accent : Theme.textSecondary))
+
+            ZStack {
+                if isToday {
+                    Circle()
+                        .fill(Theme.ink)
+                        .frame(width: isWide ? 24 : 21, height: isWide ? 24 : 21)
+                }
+                Text("\(dayNumber)")
+                    .font(.system(size: isWide ? 12 : 10.5, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(isToday ? Color.white : Theme.textPrimary)
+            }
+            .frame(width: isWide ? 24 : 21, height: isWide ? 24 : 21)
         }
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func periodAxis(index: Int, period: PeriodSlot) -> some View {
+    // MARK: - Axis
+
+    private func periodAxis(period: PeriodSlot) -> some View {
         VStack(spacing: 2) {
-            Text("\(index)")
-                .font(.system(size: isWide ? 13 : 11, weight: .bold, design: .rounded))
-                .foregroundStyle(Theme.textPrimary)
             Text(ScheduleEngine.timeText(minutes: period.startMinutes))
-                .font(.system(size: isWide ? 10 : 8, weight: .medium))
+                .font(.system(size: isWide ? 11 : 8.8, weight: .semibold, design: .rounded))
                 .monospacedDigit()
-                .foregroundStyle(Theme.textSecondary)
+                .foregroundStyle(Theme.axisText)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
             Text(ScheduleEngine.timeText(minutes: period.endMinutes))
-                .font(.system(size: isWide ? 10 : 8, weight: .medium))
+                .font(.system(size: isWide ? 9.5 : 7.8, weight: .medium, design: .rounded))
                 .monospacedDigit()
-                .foregroundStyle(Theme.textSecondary.opacity(0.75))
+                .foregroundStyle(Theme.axisText.opacity(0.72))
                 .lineLimit(1)
-                .minimumScaleFactor(0.7)
+                .minimumScaleFactor(0.68)
         }
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .padding(.top, isWide ? 10 : 7)
         .padding(.horizontal, 2)
+        .background(Theme.gridAxis)
     }
+
+    // MARK: - Cells
 
     private func cell(date: Date, period: PeriodSlot) -> some View {
         let dateKey = ScheduleEngine.dateKey(from: date)
-        let matches = sessions.filter { $0.date == dateKey && $0.periodID == period.id }
+        let matches = sessions
+            .filter { $0.date == dateKey && $0.periodID == period.id }
+            .sorted { $0.startMinutes < $1.startMinutes }
+
         return ZStack {
             Theme.surface
+
             if let session = matches.first {
+                let institution = institutionMap[session.institutionID]
                 SessionTile(
                     session: session,
-                    institution: session.institutionID.flatMap { institutionMap[$0] },
+                    roomName: roomText(session: session, institution: institution),
+                    price: priceFor(session),
+                    showsPrice: showsPrice,
+                    tint: Theme.institutionTint(institution?.colorIndex ?? 0),
+                    isWide: isWide,
                     onTap: { onTapSession(session) }
                 )
-                .padding(3)
+                .padding(isWide ? 4 : 2.5)
             } else {
                 Button {
                     onTapEmpty(date, period)
@@ -143,47 +185,85 @@ struct WeekTimetableGrid: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
+
+    private func roomText(session: CourseSession, institution: Institution?) -> String {
+        let raw = session.roomName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !raw.isEmpty { return raw }
+        let instName = institution?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return instName.isEmpty ? "未填教室" : instName
+    }
 }
 
 private struct SessionTile: View {
     let session: CourseSession
-    let institution: Institution?
+    let roomName: String
+    let price: Decimal
+    let showsPrice: Bool
+    let tint: Theme.InstitutionTint
+    let isWide: Bool
     let onTap: () -> Void
 
-    private var color: Color {
-        Theme.institutionColor(institution?.colorIndex ?? 0)
+    private var studentLineLimit: Int {
+        session.studentName.count > 4 ? 2 : 1
     }
 
     private var accessibilityText: String {
-        var parts = [session.studentName, "\(ScheduleEngine.timeText(minutes: session.startMinutes))–\(ScheduleEngine.timeText(minutes: session.endMinutes))"]
-        if let institution {
-            parts.append(institution.name)
+        var parts = [
+            "\(ScheduleEngine.timeText(minutes: session.startMinutes))–\(ScheduleEngine.timeText(minutes: session.endMinutes))",
+            roomName,
+            session.studentName
+        ]
+        if showsPrice {
+            parts.append(ScheduleEngine.yuanText(price))
         }
         return parts.joined(separator: "，")
     }
 
     var body: some View {
         Button(action: onTap) {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: isWide ? 2.5 : 1.5) {
                 Text(ScheduleEngine.timeText(minutes: session.startMinutes))
-                    .font(.system(size: 10, weight: .bold))
+                    .font(.system(size: isWide ? 12.5 : 10, weight: .bold, design: .rounded))
                     .monospacedDigit()
-                    .opacity(0.92)
+                    .opacity(0.74)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+
+                Text(roomName)
+                    .font(.system(size: isWide ? 12 : 9.5, weight: .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.58)
+
                 Text(session.studentName)
-                    .font(.system(size: 12, weight: .semibold))
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.72)
+                    .font(.system(size: isWide ? 14.5 : 11.3, weight: .heavy))
+                    .lineLimit(studentLineLimit)
+                    .minimumScaleFactor(0.65)
                     .multilineTextAlignment(.leading)
-                Spacer(minLength: 0)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if showsPrice {
+                    Text(ScheduleEngine.yuanText(price))
+                        .font(.system(size: isWide ? 12 : 9.8, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.65)
+                }
             }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 5)
-            .padding(.vertical, 5)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .foregroundStyle(tint.text)
+            .padding(.leading, isWide ? 9 : 6)
+            .padding(.trailing, isWide ? 5 : 3)
+            .padding(.vertical, isWide ? 5 : 2.5)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(color)
+                RoundedRectangle(cornerRadius: isWide ? 11 : 8, style: .continuous)
+                    .fill(tint.fill)
             )
+            .overlay(alignment: .leading) {
+                Rectangle()
+                    .fill(tint.stroke)
+                    .frame(width: isWide ? 3.5 : 2.8)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: isWide ? 11 : 8, style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(accessibilityText)

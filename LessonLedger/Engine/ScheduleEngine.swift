@@ -73,6 +73,49 @@ enum ScheduleEngine {
         return addDays(startOfWeek(for: termStart), (number - 1) * 7)
     }
 
+    struct TimetableRange {
+        let startMonday: Date
+        let endSunday: Date
+        let weeks: Int
+        let days: Int
+    }
+
+    /// 把任意起止日期规范成「周一开始、周日结束」的整周范围，最多 60 周。
+    static func timetableRange(start: Date, end: Date) -> TimetableRange {
+        let startMonday = startOfWeek(for: start)
+        var endSunday = addDays(startOfWeek(for: end), 6)
+        if endSunday < startMonday {
+            endSunday = addDays(startMonday, 6)
+        }
+        let rawDays = (calendar.dateComponents([.day], from: startMonday, to: endSunday).day ?? 6) + 1
+        let clampedWeeks = max(1, min(60, rawDays / 7))
+        let clampedEnd = addDays(startMonday, clampedWeeks * 7 - 1)
+        return TimetableRange(
+            startMonday: startMonday,
+            endSunday: clampedEnd,
+            weeks: clampedWeeks,
+            days: clampedWeeks * 7
+        )
+    }
+
+    static func daysInclusive(from start: Date, to end: Date) -> Int {
+        let a = startOfDay(start)
+        let b = startOfDay(end)
+        return max(1, (calendar.dateComponents([.day], from: a, to: b).day ?? 0) + 1)
+    }
+
+    /// 课表格子里使用的紧凑金额，例如 ¥220。
+    static func yuanText(_ amount: Decimal) -> String {
+        let number = NSDecimalNumber(decimal: amount)
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.maximumFractionDigits = 2
+        formatter.minimumFractionDigits = 0
+        let text = formatter.string(from: number) ?? plainString(amount)
+        return "¥\(text)"
+    }
+
     // MARK: - Periods and time
 
     static func periodIndex(forStartMinutes minutes: Int, in periods: [PeriodSlot]) -> Int? {

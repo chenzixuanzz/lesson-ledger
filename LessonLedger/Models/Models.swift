@@ -49,13 +49,91 @@ struct PeriodSlot: Identifiable, Codable, Hashable {
 }
 
 /// 一份独立的课表，例如「2026年秋」「2027年暑假」。
-/// 每个课表有自己的第 1 周开始日期和总周数，机构、学生与时段在各课表之间共用。
+/// 每个课表有自己的起止日期（开始日期自动对齐周一、结束日期自动对齐周日），
+/// 机构、学生与时段在各课表之间共用。
 struct Timetable: Identifiable, Codable, Hashable {
     var id: UUID = UUID()
     var name: String
     /// 第 1 周周一的日期，格式 yyyy-MM-dd。
     var startDate: String
-    var totalWeeks: Int
+    /// 最后一周周日的日期，格式 yyyy-MM-dd。
+    var endDate: String
+
+    init(id: UUID = UUID(), name: String, startDate: String, endDate: String) {
+        self.id = id
+        self.name = name
+        self.startDate = startDate
+        self.endDate = endDate
+    }
+
+    /// 用开始日期 + 周数创建课表，自动折算结束周日并做对齐规范化。
+    static func withWeeks(id: UUID = UUID(), name: String, startDate: String, weeks: Int) -> Timetable {
+        let startBase = ScheduleEngine.date(fromKey: startDate) ?? Date()
+        let safeWeeks = max(1, min(60, weeks))
+        let provisionalEnd = ScheduleEngine.addDays(ScheduleEngine.startOfWeek(for: startBase), safeWeeks * 7 - 1)
+        let range = ScheduleEngine.timetableRange(start: startBase, end: provisionalEnd)
+        return Timetable(
+            id: id,
+            name: name,
+            startDate: ScheduleEngine.dateKey(from: range.startMonday),
+            endDate: ScheduleEngine.dateKey(from: range.endSunday)
+        )
+    }
+
+    var totalWeeks: Int {
+        guard let start = ScheduleEngine.date(fromKey: startDate),
+              let end = ScheduleEngine.date(fromKey: endDate) else {
+            return 1
+        }
+        let range = ScheduleEngine.timetableRange(start: start, end: end)
+        return range.weeks
+    }
+
+    var totalDays: Int {
+        totalWeeks * 7
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case startDate
+        case endDate
+        /// 兼容旧版本地数据 / 旧备份里的字段。
+        case totalWeeks
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        let decodedName = try container.decodeIfPresent(String.self, forKey: .name) ?? "我的课表"
+        self.name = decodedName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "我的课表" : decodedName
+
+        let rawStart = try container.decodeIfPresent(String.self, forKey: .startDate) ?? AppData.fallbackStartKey
+        let startBase = ScheduleEngine.date(fromKey: rawStart) ?? Date()
+        let startMonday = ScheduleEngine.startOfWeek(for: startBase)
+
+        if let rawEnd = try container.decodeIfPresent(String.self, forKey: .endDate),
+           let endBase = ScheduleEngine.date(fromKey: rawEnd) {
+            let range = ScheduleEngine.timetableRange(start: startMonday, end: endBase)
+            self.startDate = ScheduleEngine.dateKey(from: range.startMonday)
+            self.endDate = ScheduleEngine.dateKey(from: range.endSunday)
+        } else {
+            let legacyWeeksRaw = try container.decodeIfPresent(Int.self, forKey: .totalWeeks) ?? 20
+            let legacyWeeks = max(1, min(60, legacyWeeksRaw))
+            self.startDate = ScheduleEngine.dateKey(from: startMonday)
+            self.endDate = ScheduleEngine.dateKey(from: ScheduleEngine.addDays(startMonday, legacyWeeks * 7 - 1))
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(name, forKey: .name)
+        try container.encode(startDate, forKey: .startDate)
+        try container.encode(endDate, forKey: .endDate)
+        // 兼容旧版 App 的读取逻辑。
+        try container.encode(totalWeeks, forKey: .totalWeeks)
+    }
 }
 
 struct CourseSession: Identifiable, Codable, Hashable {
@@ -67,6 +145,8 @@ struct CourseSession: Identifiable, Codable, Hashable {
     var endMinutes: Int
     var institutionID: UUID
     var studentName: String
+    /// 教室名（可选）。为空时课表格子会显示所属机构名。
+    var roomName: String? = nil
     var customPrice: Decimal?
     var studentID: UUID? = nil
     /// 所属课表；旧数据打开时会自动归到迁移生成的第一份课表。
@@ -81,6 +161,8 @@ struct AppData: Codable {
     var students: [Student]
     var sessions: [CourseSession]
     var isSampleData: Bool
+    /// 是否在课表格子里显示每节课的费用。默认关闭，避免课表截图发给家长时露出价格。
+    var scheduleShowsPrice: Bool
 
     /// 旧版单课表数据迁移时使用的固定 ID，保证本机与 iCloud 对同一份旧数据生成相同结构。
     static let legacyTimetableID = UUID(uuidString: "00000000-0000-0000-0000-000000000001") ?? UUID()
@@ -93,11 +175,11 @@ struct AppData: Codable {
         if let first = timetables.first {
             return first
         }
-        return Timetable(
+        return Timetable.withWeeks(
             id: Self.legacyTimetableID,
             name: "我的课表",
             startDate: Self.fallbackStartKey,
-            totalWeeks: 20
+            weeks: 20
         )
     }
 
@@ -108,16 +190,17 @@ struct AppData: Codable {
         institutions: [Institution],
         students: [Student] = [],
         sessions: [CourseSession],
-        isSampleData: Bool
+        isSampleData: Bool,
+        scheduleShowsPrice: Bool = false
     ) {
         let resolvedTimetables: [Timetable]
         if timetables.isEmpty {
             resolvedTimetables = [
-                Timetable(
+                Timetable.withWeeks(
                     id: Self.legacyTimetableID,
                     name: "我的课表",
                     startDate: Self.fallbackStartKey,
-                    totalWeeks: 20
+                    weeks: 20
                 )
             ]
         } else {
@@ -134,6 +217,7 @@ struct AppData: Codable {
         self.students = students
         self.sessions = sessions
         self.isSampleData = isSampleData
+        self.scheduleShowsPrice = scheduleShowsPrice
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -144,6 +228,7 @@ struct AppData: Codable {
         case students
         case sessions
         case isSampleData
+        case scheduleShowsPrice
         // 旧版字段：只用于读取旧备份/旧本机数据，以及写出时兼容旧版 App。
         case semesterName
         case semesterStart
@@ -169,13 +254,14 @@ struct AppData: Codable {
             } else {
                 legacyStart = Self.fallbackStartKey
             }
-            let legacyWeeks = max(1, try container.decodeIfPresent(Int.self, forKey: .totalWeeks) ?? 20)
+            let legacyWeeksRaw = try container.decodeIfPresent(Int.self, forKey: .totalWeeks) ?? 20
+            let legacyWeeks = max(1, legacyWeeksRaw)
             decodedTimetables = [
-                Timetable(
+                Timetable.withWeeks(
                     id: Self.legacyTimetableID,
                     name: (legacyName?.isEmpty == false ? legacyName : nil) ?? "我的课表",
                     startDate: legacyStart,
-                    totalWeeks: legacyWeeks
+                    weeks: legacyWeeks
                 )
             ]
         }
@@ -204,6 +290,7 @@ struct AppData: Codable {
         self.students = decodedStudents
         self.sessions = decodedSessions
         self.isSampleData = decodedSample
+        self.scheduleShowsPrice = try container.decodeIfPresent(Bool.self, forKey: .scheduleShowsPrice) ?? false
     }
 
     func encode(to encoder: Encoder) throws {
@@ -216,6 +303,7 @@ struct AppData: Codable {
         try container.encode(students, forKey: .students)
         try container.encode(sessions, forKey: .sessions)
         try container.encode(isSampleData, forKey: .isSampleData)
+        try container.encode(scheduleShowsPrice, forKey: .scheduleShowsPrice)
         // 兼容旧版 App 的读取逻辑。
         try container.encode(active.name, forKey: .semesterName)
         try container.encode(active.startDate, forKey: .semesterStart)

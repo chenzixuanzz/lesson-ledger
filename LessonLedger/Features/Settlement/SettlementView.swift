@@ -5,6 +5,7 @@ struct SettlementView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     var onOpenInstitutions: () -> Void = {}
+    var onClose: (() -> Void)? = nil
 
     @State private var selectedMonth: Date = ScheduleEngine.monthStart(Date())
 
@@ -73,6 +74,17 @@ struct SettlementView: View {
             .navigationBarTitleDisplayMode(.large)
             .toolbarBackground(Theme.paper, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
+            .toolbar {
+                if let onClose {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("完成") {
+                            onClose()
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Theme.ink)
+                    }
+                }
+            }
         }
     }
 

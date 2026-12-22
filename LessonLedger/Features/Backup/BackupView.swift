@@ -22,6 +22,8 @@ struct BackupDocument: FileDocument {
 struct BackupView: View {
     @EnvironmentObject private var store: AppStore
 
+    var onClose: (() -> Void)? = nil
+
     @State private var showFolderPicker = false
     @State private var showExporter = false
     @State private var exportDocument: BackupDocument?
@@ -81,6 +83,17 @@ struct BackupView: View {
             .navigationBarTitleDisplayMode(.large)
             .toolbarBackground(Theme.paper, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
+            .toolbar {
+                if let onClose {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("完成") {
+                            onClose()
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Theme.ink)
+                    }
+                }
+            }
         }
         .onAppear {
             store.syncNow()

@@ -20,6 +20,7 @@ struct BatchAddView: View {
     @State private var startTime: Date = ScheduleEngine.dateForTime(minutes: 19 * 60)
     @State private var endTime: Date = ScheduleEngine.dateForTime(minutes: 21 * 60)
     @State private var institutionID: UUID?
+    @State private var roomName: String = ""
     @State private var studentID: UUID?
     @State private var studentName: String = ""
     @State private var studentGrade: String = ""
@@ -30,6 +31,7 @@ struct BatchAddView: View {
     @FocusState private var focusedField: Field?
 
     private enum Field: Hashable {
+        case roomName
         case studentName
         case studentGrade
         case studentPrice
@@ -295,6 +297,19 @@ struct BatchAddView: View {
                 Text("\(institution.payday.title)发薪 · 已有 \(institutionStudents.count) 位学生")
                     .font(.caption)
                     .foregroundStyle(Theme.textSecondary)
+            }
+
+            VStack(alignment: .leading, spacing: 7) {
+                FieldLabel("教室名（可选）")
+                TextField("如：A302、顺义校区", text: $roomName)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .inputSurface()
+                    .focused($focusedField, equals: .roomName)
+                Text("会显示在课表格子的第二行；不填时自动显示机构名。")
+                    .font(.caption)
+                    .foregroundStyle(Theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             HStack {
@@ -647,6 +662,8 @@ struct BatchAddView: View {
 
         let batchID = UUID()
         let timetableID = store.data.activeTimetableID
+        let trimmedRoom = roomName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let sessionRoom: String? = trimmedRoom.isEmpty ? nil : trimmedRoom
         let sessions = dates.map { date in
             CourseSession(
                 batchID: batchID,
@@ -656,6 +673,7 @@ struct BatchAddView: View {
                 endMinutes: end,
                 institutionID: institution.id,
                 studentName: studentToSave.name,
+                roomName: sessionRoom,
                 customPrice: nil,
                 studentID: studentToSave.id,
                 timetableID: timetableID

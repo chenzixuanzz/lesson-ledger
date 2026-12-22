@@ -756,28 +756,45 @@ final class AppStore: ObservableObject {
         guard !trimmedName.isEmpty else { return }
         var next = data
         guard let index = next.timetables.firstIndex(where: { $0.id == timetable.id }) else { return }
-        let startBase = ScheduleEngine.date(fromKey: timetable.startDate) ?? Date()
-        var normalized = timetable
+        var normalized = Self.normalizedTimetable(timetable)
         normalized.name = trimmedName
-        normalized.startDate = ScheduleEngine.dateKey(from: ScheduleEngine.startOfWeek(for: startBase))
-        normalized.totalWeeks = max(1, min(60, timetable.totalWeeks))
         next.timetables[index] = normalized
         commit(next)
     }
 
     @discardableResult
-    func addTimetable(name: String, startDate: Date, totalWeeks: Int) -> Timetable {
+    func addTimetable(name: String, startDate: Date, endDate: Date) -> Timetable {
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let range = ScheduleEngine.timetableRange(start: startDate, end: endDate)
         let timetable = Timetable(
             name: trimmedName.isEmpty ? "新假期课表" : trimmedName,
-            startDate: ScheduleEngine.dateKey(from: ScheduleEngine.startOfWeek(for: startDate)),
-            totalWeeks: max(1, min(60, totalWeeks))
+            startDate: ScheduleEngine.dateKey(from: range.startMonday),
+            endDate: ScheduleEngine.dateKey(from: range.endSunday)
         )
         var next = data
         next.timetables.append(timetable)
         next.activeTimetableID = timetable.id
         commit(next)
         return timetable
+    }
+
+    private static func normalizedTimetable(_ timetable: Timetable) -> Timetable {
+        let startBase = ScheduleEngine.date(fromKey: timetable.startDate) ?? Date()
+        let endBase = ScheduleEngine.date(fromKey: timetable.endDate) ?? ScheduleEngine.addDays(startBase, 6)
+        let range = ScheduleEngine.timetableRange(start: startBase, end: endBase)
+        return Timetable(
+            id: timetable.id,
+            name: timetable.name,
+            startDate: ScheduleEngine.dateKey(from: range.startMonday),
+            endDate: ScheduleEngine.dateKey(from: range.endSunday)
+        )
+    }
+
+    func setScheduleShowsPrice(_ showsPrice: Bool) {
+        guard data.scheduleShowsPrice != showsPrice else { return }
+        var next = data
+        next.scheduleShowsPrice = showsPrice
+        commit(next)
     }
 
     func setActiveTimetable(_ id: UUID) {
@@ -808,10 +825,11 @@ final class AppStore: ObservableObject {
     }
 
     func clearAll() {
-        let freshTimetable = Timetable(
+        let todayKey = ScheduleEngine.dateKey(from: ScheduleEngine.startOfWeek(for: Date()))
+        let freshTimetable = Timetable.withWeeks(
             name: "我的课表",
-            startDate: ScheduleEngine.dateKey(from: ScheduleEngine.startOfWeek(for: Date())),
-            totalWeeks: 20
+            startDate: todayKey,
+            weeks: 20
         )
         var next = data
         next.timetables = [freshTimetable]

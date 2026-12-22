@@ -14,10 +14,12 @@ struct ScheduleView: View {
 
     @State private var anchorDate: Date = Date()
     @State private var didAlignTimetable = false
+    @State private var showAddChoice = false
     @State private var showBatchAdd = false
     @State private var editingSession: CourseSession?
     @State private var singleDraft: SingleSessionDraft?
     @State private var showSettings = false
+    @State private var showBackup = false
 
     private var isWide: Bool { sizeClass == .regular }
     private var timetable: Timetable { store.data.activeTimetable }
@@ -42,45 +44,73 @@ struct ScheduleView: View {
     private var sessionsThisWeek: [CourseSession] {
         store.sessions(inWeekStarting: weekStart, timetableID: timetable.id)
     }
-    private var activeDayCount: Int {
-        Set(sessionsThisWeek.map { $0.date }).count
-    }
     private var defaultWeekday: Int {
         ScheduleEngine.weekdayIndex(for: anchorDate)
+    }
+    private var defaultPeriod: PeriodSlot? {
+        ScheduleEngine.period(forStartMinutes: 19 * 60, in: store.data.periods)
+            ?? store.data.periods.first
+    }
+    private var timetableRangeText: String {
+        guard let start = ScheduleEngine.date(fromKey: timetable.startDate),
+              let end = ScheduleEngine.date(fromKey: timetable.endDate) else {
+            return timetable.startDate
+        }
+        return "\(ScheduleEngine.dayTitle(start)) – \(ScheduleEngine.dayTitle(end))"
+    }
+    private var selectedDateText: String {
+        ScheduleEngine.dayTitle(anchorDate)
+    }
+    private var selectedWeekdayText: String {
+        ScheduleEngine.weekdayName(ScheduleEngine.weekdayIndex(for: anchorDate))
+    }
+    private var defaultStartTimeText: String {
+        ScheduleEngine.timeText(minutes: defaultPeriod?.startMinutes ?? 19 * 60)
     }
 
     var body: some View {
         NavigationStack {
-            ZStack {
+            ZStack(alignment: .bottom) {
                 Theme.paper.ignoresSafeArea()
 
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        header
+                GeometryReader { proxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 8) {
+                            header
 
-                        if store.data.institutions.isEmpty {
-                            EmptyStateView(
-                                icon: "building.2",
-                                title: "还没有可排课的机构",
-                                message: "先到「机构」页添加机构和学生，再回来排课。",
-                                buttonTitle: "去添加机构",
-                                action: onOpenInstitutions
-                            )
-                            actionPanel
-                        } else {
-                            timetableArea
-                            weekNavigator
-                            weekSummaryLine
-                            actionPanel
+                            if store.data.institutions.isEmpty {
+                                EmptyStateView(
+                                    icon: "building.2",
+                                    title: "还没有可排课的机构",
+                                    message: "先到「机构」页添加机构和学生，再回来排课。",
+                                    buttonTitle: "去添加机构",
+                                    action: onOpenInstitutions
+                                )
+                                .padding(.top, 16)
+
+                                actionRow
+                                    .padding(.top, 4)
+                            } else {
+                                timetableArea(height: gridHeight(for: proxy))
+                                weekNavigator
+                                summaryLine
+                                actionRow
+                            }
                         }
+                        .padding(.horizontal, isWide ? 28 : 14)
+                        .padding(.top, 4)
+                        .padding(.bottom, 10)
+                        .frame(maxWidth: 1120)
+                        .frame(maxWidth: .infinity)
                     }
-                    .padding(.horizontal, isWide ? 28 : 14)
-                    .padding(.top, 8)
-                    .padding(.bottom, 24)
-                    .frame(maxWidth: 1120)
-                    .frame(maxWidth: .infinity)
+                    .scrollIndicators(.hidden)
+                    .scrollBounceBehavior(.basedOnSize)
                 }
-                .scrollIndicators(.hidden)
+
+                if showAddChoice {
+                    addChoiceOverlay
+                        .zIndex(20)
+                }
             }
             .background(Theme.paper.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
@@ -116,49 +146,99 @@ struct ScheduleView: View {
                 TimetableSettingsView()
                     .environmentObject(store)
             }
+            .sheet(isPresented: $showBackup) {
+                BackupView(onClose: { showBackup = false })
+                    .environmentObject(store)
+            }
         }
     }
 
     // MARK: - Header
 
     private var header: some View {
-        HStack(alignment: .center, spacing: 10) {
-            VStack(alignment: .leading, spacing: 3) {
-                Button {
-                    showSettings = true
-                } label: {
-                    HStack(spacing: 5) {
+        HStack(alignment: .center, spacing: 8) {
+            Button {
+                showSettings = true
+            } label: {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("当前课表")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .tracking(0.8)
+                        .foregroundStyle(Theme.textSecondary)
+
+                    HStack(spacing: 4) {
                         Text(timetable.name)
-                            .font(.system(size: 25, weight: .bold, design: .rounded))
-                            .foregroundStyle(Theme.textPrimary)
+                            .font(.system(size: 22, weight: .bold, design: .rounded))
+                            .foregroundStyle(Theme.ink)
                             .lineLimit(1)
+                            .minimumScaleFactor(0.7)
                         Image(systemName: "chevron.down")
-                            .font(.system(size: 11, weight: .bold))
+                            .font(.system(size: 10, weight: .bold))
                             .foregroundStyle(Theme.textSecondary)
                     }
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("课表设置，当前课表 \(timetable.name)")
 
-                Text("第\(weekNumber)周 / 共\(timetable.totalWeeks)周 · 左右滑动课表切换周")
-                    .font(.caption)
-                    .foregroundStyle(Theme.textSecondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+                    Text("\(timetableRangeText) · 第\(weekNumber)周/共\(timetable.totalWeeks)周")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Theme.textSecondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.72)
+                }
+                .contentShape(Rectangle())
             }
-            Spacer(minLength: 0)
+            .buttonStyle(.plain)
+            .accessibilityLabel("课表设置，当前课表 \(timetable.name)")
+
+            Spacer(minLength: 4)
+
+            Button {
+                showSettings = true
+            } label: {
+                Image(systemName: "gearshape")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Theme.ink)
+                    .frame(width: 38, height: 38)
+                    .background(Circle().fill(Theme.surface))
+                    .overlay(Circle().stroke(Theme.line, lineWidth: 1))
+                    .shadow(color: Theme.ink.opacity(0.05), radius: 4, x: 0, y: 2)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("课表设置")
+
+            Button {
+                presentAddChoice()
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 38, height: 38)
+                    .background(Circle().fill(Theme.ink))
+                    .shadow(color: Theme.ink.opacity(0.18), radius: 5, x: 0, y: 3)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("添加课程")
         }
     }
 
     // MARK: - Timetable
 
-    private var timetableArea: some View {
+    private func gridHeight(for proxy: GeometryProxy) -> CGFloat {
+        if isWide {
+            return min(820, max(540, proxy.size.height - 260))
+        }
+        return max(430, proxy.size.height - 256)
+    }
+
+    private func timetableArea(height: CGFloat) -> some View {
         WeekTimetableGrid(
             weekStart: weekStart,
             weekNumber: weekNumber,
             sessions: sessionsThisWeek,
             periods: store.data.periods,
             institutions: store.data.institutions,
+            showsPrice: store.data.scheduleShowsPrice,
+            priceFor: { session in
+                store.price(for: session)
+            },
             onTapSession: { session in
                 editingSession = session
             },
@@ -166,6 +246,7 @@ struct ScheduleView: View {
                 singleDraft = SingleSessionDraft(date: date, period: period)
             }
         )
+        .frame(height: height)
         .contentShape(Rectangle())
         .simultaneousGesture(
             DragGesture(minimumDistance: 24)
@@ -183,14 +264,42 @@ struct ScheduleView: View {
     }
 
     private var weekNavigator: some View {
-        HStack(spacing: 8) {
-            weekButton(title: "上一周", leadingIcon: "chevron.left", trailingIcon: nil, isEnabled: canGoPrevious) {
+        HStack(spacing: 7) {
+            weekButton(
+                title: "上一周",
+                leadingIcon: "chevron.left",
+                trailingIcon: nil,
+                isEnabled: canGoPrevious
+            ) {
                 shiftWeek(-1)
             }
-            weekButton(title: "本周", leadingIcon: "calendar", trailingIcon: nil, isEnabled: todayInsideTimetable && !isCurrentWeek) {
+
+            Button {
                 goToCurrentWeek()
+            } label: {
+                Text("本周")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(todayInsideTimetable ? Color.white : Theme.textSecondary.opacity(0.6))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 36)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(todayInsideTimetable ? Theme.ink : Theme.surface.opacity(0.55))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(todayInsideTimetable ? Color.clear : Theme.line, lineWidth: 1)
+                    )
             }
-            weekButton(title: "下一周", leadingIcon: nil, trailingIcon: "chevron.right", isEnabled: canGoNext) {
+            .buttonStyle(.plain)
+            .disabled(!todayInsideTimetable)
+
+            weekButton(
+                title: "下一周",
+                leadingIcon: nil,
+                trailingIcon: "chevron.right",
+                isEnabled: canGoNext
+            ) {
                 shiftWeek(1)
             }
         }
@@ -207,24 +316,24 @@ struct ScheduleView: View {
             HStack(spacing: 5) {
                 if let leadingIcon {
                     Image(systemName: leadingIcon)
-                        .font(.system(size: 12, weight: .bold))
+                        .font(.system(size: 11, weight: .bold))
                 }
                 Text(title)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.system(size: 14, weight: .semibold))
                 if let trailingIcon {
                     Image(systemName: trailingIcon)
-                        .font(.system(size: 12, weight: .bold))
+                        .font(.system(size: 11, weight: .bold))
                 }
             }
-            .foregroundStyle(isEnabled ? Theme.textPrimary : Theme.textSecondary.opacity(0.55))
+            .foregroundStyle(isEnabled ? Theme.ink : Theme.textSecondary.opacity(0.5))
             .frame(maxWidth: .infinity)
-            .frame(height: 42)
+            .frame(height: 36)
             .background(
-                RoundedRectangle(cornerRadius: 13, style: .continuous)
-                    .fill(isEnabled ? Theme.surface : Theme.surface.opacity(0.55))
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Theme.surface)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .stroke(Theme.line, lineWidth: 1)
             )
         }
@@ -232,113 +341,145 @@ struct ScheduleView: View {
         .disabled(!isEnabled)
     }
 
-    private var weekSummaryLine: some View {
+    private var summaryLine: some View {
         HStack(spacing: 6) {
-            Image(systemName: "calendar.circle")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(Theme.accent)
-            if sessionsThisWeek.isEmpty {
-                Text("这一周还没有课，点下面的按钮添加")
-            } else {
-                Text("本周 \(sessionsThisWeek.count) 节课 · \(activeDayCount) 天要出门")
+            Text("第\(weekNumber)周 / 共\(timetable.totalWeeks)周")
+                .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                .foregroundStyle(Theme.ink.opacity(0.86))
+                .monospacedDigit()
+
+            if !sessionsThisWeek.isEmpty {
+                Text("· 本周 \(sessionsThisWeek.count) 节")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(Theme.textSecondary)
             }
+
             Spacer(minLength: 0)
+
+            Image(systemName: "arrow.left.arrow.right")
+                .font(.system(size: 9.5, weight: .bold))
+                .foregroundStyle(Theme.textSecondary)
+            Text("左右滑动课表切换周")
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(Theme.textSecondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
         }
-        .font(.caption)
-        .foregroundStyle(Theme.textSecondary)
-        .padding(.horizontal, 4)
+        .padding(.horizontal, 2)
     }
 
     // MARK: - Bottom actions
 
-    private var actionPanel: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("课表操作")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(Theme.textSecondary)
-
-            HStack(spacing: 9) {
-                actionButton(
-                    icon: "calendar.badge.plus",
-                    title: "批量添加",
-                    subtitle: "每周固定",
-                    tint: Theme.accent,
-                    isEnabled: !store.data.institutions.isEmpty
-                ) {
-                    showBatchAdd = true
-                }
-
-                actionButton(
-                    icon: "plus.circle",
-                    title: "单节添加",
-                    subtitle: "仅这一节",
-                    tint: Theme.ink,
-                    isEnabled: !store.data.institutions.isEmpty
-                ) {
-                    addSingleFromAnchor()
-                }
-
-                actionButton(
-                    icon: "gearshape",
-                    title: "课表设置",
-                    subtitle: "周数 / 多课表",
-                    tint: Theme.success,
-                    isEnabled: true
-                ) {
-                    showSettings = true
-                }
+    private var actionRow: some View {
+        HStack(spacing: 8) {
+            actionButton(icon: "plus", title: "添加课程", isPrimary: true) {
+                presentAddChoice()
+            }
+            actionButton(icon: "calendar", title: "课表设置", isPrimary: false) {
+                showSettings = true
+            }
+            actionButton(icon: "house", title: "机构学生", isPrimary: false) {
+                onOpenInstitutions()
+            }
+            actionButton(icon: "icloud", title: "备份同步", isPrimary: false) {
+                showBackup = true
             }
         }
-        .padding(12)
-        .cardSurface(cornerRadius: 20)
+        .padding(.top, 2)
     }
 
     private func actionButton(
         icon: String,
         title: String,
-        subtitle: String,
-        tint: Color,
-        isEnabled: Bool,
+        isPrimary: Bool,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            VStack(spacing: 6) {
+            VStack(spacing: 5) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 13, style: .continuous)
-                        .fill(tint.opacity(0.12))
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(isPrimary ? Theme.accent : Theme.surfaceMuted)
                     Image(systemName: icon)
-                        .font(.system(size: 19, weight: .semibold))
-                        .foregroundStyle(tint)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(isPrimary ? Color.white : Theme.ink)
                 }
-                .frame(width: 42, height: 42)
+                .frame(width: 36, height: 36)
+                .shadow(color: isPrimary ? Theme.accent.opacity(0.25) : Color.clear, radius: 5, x: 0, y: 3)
 
                 Text(title)
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(Theme.textPrimary)
+                    .font(.system(size: 11.5, weight: .bold))
+                    .foregroundStyle(Theme.ink)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.82)
-
-                Text(subtitle)
-                    .font(.system(size: 10))
-                    .foregroundStyle(Theme.textSecondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
+                    .minimumScaleFactor(0.78)
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 10)
-            .padding(.horizontal, 4)
+            .padding(.top, 9)
+            .padding(.bottom, 8)
+            .padding(.horizontal, 2)
             .background(
-                RoundedRectangle(cornerRadius: 15, style: .continuous)
-                    .fill(Theme.paper)
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(isPrimary ? Theme.accentWarmSurface : Theme.surface)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 15, style: .continuous)
-                    .stroke(Theme.line, lineWidth: 1)
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(isPrimary ? Theme.accentWarmLine : Theme.line, lineWidth: 1)
             )
-            .opacity(isEnabled ? 1 : 0.4)
+            .shadow(color: Theme.ink.opacity(0.04), radius: 6, x: 0, y: 3)
         }
         .buttonStyle(.plain)
-        .disabled(!isEnabled)
+        .accessibilityLabel(title)
+    }
+
+    // MARK: - Add course method overlay
+
+    private var addChoiceOverlay: some View {
+        ZStack(alignment: .bottom) {
+            Color.black.opacity(0.30)
+                .ignoresSafeArea()
+                .onTapGesture {
+                    hideAddChoice()
+                }
+
+            AddCourseMethodOverlay(
+                dateText: selectedDateText,
+                weekdayText: selectedWeekdayText,
+                timeText: defaultStartTimeText,
+                onClose: { hideAddChoice() },
+                onSingle: { chooseSingle() },
+                onBatch: { chooseBatch() }
+            )
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
+        .transition(.opacity)
+        .animation(.spring(response: 0.32, dampingFraction: 0.88), value: showAddChoice)
+    }
+
+    private func presentAddChoice() {
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
+            showAddChoice = true
+        }
+    }
+
+    private func hideAddChoice() {
+        withAnimation(.easeOut(duration: 0.18)) {
+            showAddChoice = false
+        }
+    }
+
+    private func chooseSingle() {
+        let period = defaultPeriod ?? PeriodSlot(startMinutes: 19 * 60, endMinutes: 21 * 60)
+        let draft = SingleSessionDraft(date: anchorDate, period: period)
+        hideAddChoice()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
+            singleDraft = draft
+        }
+    }
+
+    private func chooseBatch() {
+        hideAddChoice()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
+            showBatchAdd = true
+        }
     }
 
     // MARK: - Navigation actions
@@ -370,20 +511,160 @@ struct ScheduleView: View {
             semesterStartKey: timetable.startDate
         ) else { return }
         let offset = max(0, min(6, ScheduleEngine.weekdayIndex(for: anchorDate) - 1))
-        anchorDate = ScheduleEngine.addDays(targetStart, offset)
+        withAnimation(.easeInOut(duration: 0.16)) {
+            anchorDate = ScheduleEngine.addDays(targetStart, offset)
+        }
     }
 
     private func goToCurrentWeek() {
         if todayInsideTimetable {
-            anchorDate = Date()
+            withAnimation(.easeInOut(duration: 0.16)) {
+                anchorDate = Date()
+            }
         } else {
             anchorDate = initialDateForActiveTimetable()
         }
     }
+}
 
-    private func addSingleFromAnchor() {
-        guard let period = ScheduleEngine.period(forStartMinutes: 19 * 60, in: store.data.periods)
-            ?? store.data.periods.first else { return }
-        singleDraft = SingleSessionDraft(date: anchorDate, period: period)
+// MARK: - Add course method sheet
+
+private struct AddCourseMethodOverlay: View {
+    let dateText: String
+    let weekdayText: String
+    let timeText: String
+    let onClose: () -> Void
+    let onSingle: () -> Void
+    let onBatch: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            Capsule()
+                .fill(Color(hex: "#DFE4DE"))
+                .frame(width: 36, height: 4)
+                .frame(maxWidth: .infinity)
+
+            HStack(alignment: .top, spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("添加课程")
+                        .font(.system(size: 20, weight: .bold, design: .rounded))
+                        .foregroundStyle(Theme.ink)
+                    Text("先选添加方式，再填学生和时间")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Theme.textSecondary)
+                }
+                Spacer(minLength: 6)
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(Theme.ink)
+                        .frame(width: 30, height: 30)
+                        .background(Circle().fill(Theme.surfaceMuted))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("关闭")
+            }
+
+            optionRow(
+                icon: "calendar.badge.plus",
+                title: "仅添加这一节",
+                badge: "单节",
+                subtitle: "只排 \(dateText) \(weekdayText) 这一个时间段，适合临时加课或调课。",
+                highlighted: false,
+                action: onSingle
+            )
+
+            optionRow(
+                icon: "arrow.triangle.2.circlepath",
+                title: "每周固定 · 批量添加",
+                badge: "推荐",
+                subtitle: "每周\(weekdayText) \(timeText) 都是这个学生的课，可一次勾选多周生成。",
+                highlighted: true,
+                action: onBatch
+            )
+
+            HStack(spacing: 6) {
+                Image(systemName: "info.circle")
+                    .font(.system(size: 11, weight: .semibold))
+                Text("点课表里的空白格，也可以直接进入「仅这一节」。")
+                    .font(.system(size: 10.5, weight: .medium))
+            }
+            .foregroundStyle(Theme.textSecondary)
+            .padding(.top, 1)
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 9)
+        .padding(.bottom, 28)
+        .background(Theme.surface)
+        .clipShape(
+            UnevenRoundedRectangle(
+                topLeadingRadius: 24,
+                bottomLeadingRadius: 0,
+                bottomTrailingRadius: 0,
+                topTrailingRadius: 24,
+                style: .continuous
+            )
+        )
+        .shadow(color: Theme.ink.opacity(0.18), radius: 24, x: 0, y: -8)
+        .ignoresSafeArea(edges: .bottom)
+    }
+
+    private func optionRow(
+        icon: String,
+        title: String,
+        badge: String,
+        subtitle: String,
+        highlighted: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 11) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(highlighted ? Theme.accent : Theme.surfaceMuted)
+                    Image(systemName: icon)
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(highlighted ? Color.white : Theme.ink)
+                }
+                .frame(width: 44, height: 44)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Text(title)
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(Theme.ink)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.78)
+                        Text(badge)
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundStyle(highlighted ? Color.white : Theme.textSecondary)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(highlighted ? Theme.ink : Theme.surfaceMuted))
+                    }
+                    Text(subtitle)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Theme.textSecondary)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Spacer(minLength: 0)
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(Theme.textSecondary.opacity(0.65))
+            }
+            .padding(11)
+            .background(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(highlighted ? Theme.accentWarmSurface : Theme.surface)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(highlighted ? Theme.accentWarmLine : Theme.line, lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
     }
 }
