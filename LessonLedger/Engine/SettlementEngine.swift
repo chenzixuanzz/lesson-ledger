@@ -52,6 +52,7 @@ enum SettlementEngine {
     static func settlement(
         for institution: Institution,
         sessions: [CourseSession],
+        students: [Student] = [],
         paydayMonth: Date
     ) -> InstitutionSettlement {
         let cycle = cycle(payday: institution.payday, paydayMonth: paydayMonth)
@@ -61,6 +62,7 @@ enum SettlementEngine {
         let inCycle = sessions.filter {
             $0.institutionID == institution.id && $0.date >= startKey && $0.date < endKey
         }
+        let studentsByID = Dictionary(uniqueKeysWithValues: students.map { ($0.id, $0) })
 
         struct Bucket {
             var title: String
@@ -70,13 +72,16 @@ enum SettlementEngine {
 
         var buckets: [String: Bucket] = [:]
         for session in inCycle {
-            let price = session.customPrice ?? institution.pricePerLesson
-            let key = "\(session.studentName)||\(ScheduleEngine.plainString(price))"
+            let student = session.studentID.flatMap { studentsByID[$0] }
+            let price = session.customPrice ?? student?.pricePerLesson ?? institution.pricePerLesson
+            let title = student?.displayName ?? session.studentName
+            let identity = student.map { $0.id.uuidString } ?? session.studentName
+            let key = "\(identity)||\(ScheduleEngine.plainString(price))"
             if var existing = buckets[key] {
                 existing.dateKeys.append(session.date)
                 buckets[key] = existing
             } else {
-                buckets[key] = Bucket(title: session.studentName, unitPrice: price, dateKeys: [session.date])
+                buckets[key] = Bucket(title: title, unitPrice: price, dateKeys: [session.date])
             }
         }
 
@@ -88,7 +93,13 @@ enum SettlementEngine {
                 dateKeys: entry.value.dateKeys.sorted()
             )
         }
-        .sorted { $0.title.localizedCompare($1.title) == .orderedAscending }
+        .sorted { lhs, rhs in
+            let titleOrder = lhs.title.localizedCompare(rhs.title)
+            if titleOrder != .orderedSame {
+                return titleOrder == .orderedAscending
+            }
+            return lhs.unitPrice < rhs.unitPrice
+        }
 
         return InstitutionSettlement(
             institution: institution,
@@ -102,10 +113,11 @@ enum SettlementEngine {
     static func monthSettlement(
         institutions: [Institution],
         sessions: [CourseSession],
+        students: [Student] = [],
         month: Date
     ) -> MonthSettlement {
         let items = institutions.map { institution in
-            settlement(for: institution, sessions: sessions, paydayMonth: month)
+            settlement(for: institution, sessions: sessions, students: students, paydayMonth: month)
         }
         .sorted { lhs, rhs in
             if lhs.settlementDate != rhs.settlementDate {

@@ -6,6 +6,8 @@ struct WeekTimetableGrid: View {
     let sessions: [CourseSession]
     let periods: [PeriodSlot]
     let institutions: [Institution]
+    let students: [Student]
+    let showsPrices: Bool
     let isWide: Bool
     let onTapSession: (CourseSession) -> Void
     let onTapEmpty: (Date, PeriodSlot) -> Void
@@ -35,6 +37,14 @@ struct WeekTimetableGrid: View {
     private var rowHeight: CGFloat { isWide ? 112 : 82 }
     private var tileCorner: CGFloat { isWide ? 12 : 10 }
 
+    private var studentLookup: [UUID: Student] {
+        var lookup: [UUID: Student] = [:]
+        for student in students {
+            lookup[student.id] = student
+        }
+        return lookup
+    }
+
     private func cellKey(dateKey: String, periodID: UUID) -> String {
         "\(dateKey)|\(periodID.uuidString)"
     }
@@ -42,6 +52,9 @@ struct WeekTimetableGrid: View {
     private func price(for session: CourseSession) -> Decimal {
         if let customPrice = session.customPrice {
             return customPrice
+        }
+        if let studentID = session.studentID, let student = studentLookup[studentID] {
+            return student.pricePerLesson
         }
         return institutionLookup[session.institutionID]?.pricePerLesson ?? .zero
     }
@@ -81,6 +94,7 @@ struct WeekTimetableGrid: View {
                                         session: session,
                                         institution: institution,
                                         price: price(for: session),
+                                        showsPrice: showsPrices,
                                         isWide: isWide
                                     )
                                 }
@@ -155,7 +169,8 @@ struct WeekTimetableGrid: View {
         let dayText = "\(ScheduleEngine.dayTitle(day)) \(ScheduleEngine.weekdayName(ScheduleEngine.weekdayIndex(for: day)))"
         if let session {
             let institutionName = institutionLookup[session.institutionID]?.name ?? "未设置机构"
-            return "\(dayText) \(ScheduleEngine.timeText(minutes: session.startMinutes)) \(session.studentName)，\(institutionName)，\(ScheduleEngine.currency(price(for: session)))"
+            let priceText = showsPrices ? "，\(ScheduleEngine.currency(price(for: session)))" : ""
+            return "\(dayText) \(ScheduleEngine.timeText(minutes: session.startMinutes)) \(session.studentName)，\(institutionName)\(priceText)"
         }
         return "\(dayText) 第\(ScheduleEngine.timeText(minutes: period.startMinutes))时段，暂无课程，点击添加"
     }
@@ -165,6 +180,7 @@ struct SessionTile: View {
     let session: CourseSession
     let institution: Institution
     let price: Decimal
+    let showsPrice: Bool
     let isWide: Bool
 
     var body: some View {
@@ -192,14 +208,19 @@ struct SessionTile: View {
 
             Spacer(minLength: 2)
 
-            Text(ScheduleEngine.currency(price))
-                .font(.system(size: isWide ? 11 : 9, weight: .medium, design: .rounded))
-                .monospacedDigit()
-                .foregroundStyle(.white.opacity(0.86))
-                .lineLimit(1)
-                .minimumScaleFactor(0.72)
-                .padding(.horizontal, 2)
-                .padding(.bottom, isWide ? 8 : 5)
+            if showsPrice {
+                Text(ScheduleEngine.currency(price))
+                    .font(.system(size: isWide ? 11 : 9, weight: .medium, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(.white.opacity(0.86))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.72)
+                    .padding(.horizontal, 2)
+                    .padding(.bottom, isWide ? 8 : 5)
+            } else {
+                Color.clear
+                    .frame(height: isWide ? 8 : 5)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(color)

@@ -1,13 +1,19 @@
 import Foundation
 
 enum SampleData {
+    private struct StudentSeed {
+        let institutionIndex: Int
+        let name: String
+        let grade: String?
+        let price: Decimal
+    }
+
     private struct CourseTemplate {
         let weekday: Int
         let startMinutes: Int
         let endMinutes: Int
         let institutionIndex: Int
         let studentName: String
-        let customPrice: Decimal?
     }
 
     static func make(reference: Date = Date()) -> AppData {
@@ -34,21 +40,48 @@ enum SampleData {
             Institution(name: "青藤学习中心", payday: .fifteenth, pricePerLesson: 260, colorIndex: 2)
         ]
 
+        let studentSeeds: [StudentSeed] = [
+            StudentSeed(institutionIndex: 0, name: "陈一诺", grade: "初二", price: 220),
+            StudentSeed(institutionIndex: 0, name: "赵星野", grade: "初三", price: 240),
+            StudentSeed(institutionIndex: 0, name: "沈嘉木", grade: "初一", price: 200),
+            StudentSeed(institutionIndex: 0, name: "陆知远", grade: "初三", price: 260),
+            StudentSeed(institutionIndex: 0, name: "宋予墨", grade: "初二", price: 230),
+            StudentSeed(institutionIndex: 1, name: "林浩宇", grade: "初二", price: 180),
+            StudentSeed(institutionIndex: 1, name: "苏念", grade: "初三", price: 200),
+            StudentSeed(institutionIndex: 1, name: "白景行", grade: "初一", price: 190),
+            StudentSeed(institutionIndex: 1, name: "温书瑶", grade: "初三", price: 210),
+            StudentSeed(institutionIndex: 1, name: "一对二（小班）", grade: nil, price: 240),
+            StudentSeed(institutionIndex: 2, name: "周予安", grade: "初三", price: 260),
+            StudentSeed(institutionIndex: 2, name: "许知夏", grade: "初二", price: 280),
+            StudentSeed(institutionIndex: 2, name: "顾清和", grade: "初三", price: 250),
+            StudentSeed(institutionIndex: 2, name: "江晚晴", grade: "初一", price: 270)
+        ]
+
+        let students = studentSeeds.map { seed in
+            Student(
+                institutionID: institutions[seed.institutionIndex].id,
+                name: seed.name,
+                grade: seed.grade,
+                pricePerLesson: seed.price
+            )
+        }
+        let studentByName = Dictionary(uniqueKeysWithValues: students.map { ($0.name, $0) })
+
         let templates: [CourseTemplate] = [
-            CourseTemplate(weekday: 1, startMinutes: 19 * 60, endMinutes: 21 * 60, institutionIndex: 0, studentName: "陈一诺", customPrice: nil),
-            CourseTemplate(weekday: 2, startMinutes: 19 * 60 + 15, endMinutes: 21 * 60 + 15, institutionIndex: 1, studentName: "林浩宇", customPrice: nil),
-            CourseTemplate(weekday: 3, startMinutes: 16 * 60 + 30, endMinutes: 18 * 60 + 30, institutionIndex: 2, studentName: "周予安", customPrice: nil),
-            CourseTemplate(weekday: 3, startMinutes: 19 * 60 + 30, endMinutes: 21 * 60 + 30, institutionIndex: 1, studentName: "苏念", customPrice: nil),
-            CourseTemplate(weekday: 4, startMinutes: 19 * 60 + 30, endMinutes: 21 * 60 + 30, institutionIndex: 0, studentName: "赵星野", customPrice: nil),
-            CourseTemplate(weekday: 5, startMinutes: 19 * 60 + 20, endMinutes: 21 * 60 + 20, institutionIndex: 2, studentName: "许知夏", customPrice: nil),
-            CourseTemplate(weekday: 6, startMinutes: 8 * 60 + 30, endMinutes: 10 * 60 + 30, institutionIndex: 0, studentName: "沈嘉木", customPrice: nil),
-            CourseTemplate(weekday: 6, startMinutes: 10 * 60 + 15, endMinutes: 12 * 60 + 15, institutionIndex: 1, studentName: "一对二（小班）", customPrice: 240),
-            CourseTemplate(weekday: 6, startMinutes: 17 * 60 + 10, endMinutes: 19 * 60 + 10, institutionIndex: 2, studentName: "顾清和", customPrice: nil),
-            CourseTemplate(weekday: 6, startMinutes: 19 * 60, endMinutes: 21 * 60, institutionIndex: 0, studentName: "陆知远", customPrice: nil),
-            CourseTemplate(weekday: 7, startMinutes: 8 * 60, endMinutes: 10 * 60, institutionIndex: 1, studentName: "白景行", customPrice: nil),
-            CourseTemplate(weekday: 7, startMinutes: 10 * 60 + 15, endMinutes: 12 * 60 + 15, institutionIndex: 2, studentName: "江晚晴", customPrice: nil),
-            CourseTemplate(weekday: 7, startMinutes: 14 * 60 + 50, endMinutes: 16 * 60 + 50, institutionIndex: 0, studentName: "宋予墨", customPrice: nil),
-            CourseTemplate(weekday: 7, startMinutes: 19 * 60 + 30, endMinutes: 21 * 60 + 30, institutionIndex: 1, studentName: "温书瑶", customPrice: nil)
+            CourseTemplate(weekday: 1, startMinutes: 19 * 60, endMinutes: 21 * 60, institutionIndex: 0, studentName: "陈一诺"),
+            CourseTemplate(weekday: 2, startMinutes: 19 * 60 + 15, endMinutes: 21 * 60 + 15, institutionIndex: 1, studentName: "林浩宇"),
+            CourseTemplate(weekday: 3, startMinutes: 16 * 60 + 30, endMinutes: 18 * 60 + 30, institutionIndex: 2, studentName: "周予安"),
+            CourseTemplate(weekday: 3, startMinutes: 19 * 60 + 30, endMinutes: 21 * 60 + 30, institutionIndex: 1, studentName: "苏念"),
+            CourseTemplate(weekday: 4, startMinutes: 19 * 60 + 30, endMinutes: 21 * 60 + 30, institutionIndex: 0, studentName: "赵星野"),
+            CourseTemplate(weekday: 5, startMinutes: 19 * 60 + 20, endMinutes: 21 * 60 + 20, institutionIndex: 2, studentName: "许知夏"),
+            CourseTemplate(weekday: 6, startMinutes: 8 * 60 + 30, endMinutes: 10 * 60 + 30, institutionIndex: 0, studentName: "沈嘉木"),
+            CourseTemplate(weekday: 6, startMinutes: 10 * 60 + 15, endMinutes: 12 * 60 + 15, institutionIndex: 1, studentName: "一对二（小班）"),
+            CourseTemplate(weekday: 6, startMinutes: 17 * 60 + 10, endMinutes: 19 * 60 + 10, institutionIndex: 2, studentName: "顾清和"),
+            CourseTemplate(weekday: 6, startMinutes: 19 * 60, endMinutes: 21 * 60, institutionIndex: 0, studentName: "陆知远"),
+            CourseTemplate(weekday: 7, startMinutes: 8 * 60, endMinutes: 10 * 60, institutionIndex: 1, studentName: "白景行"),
+            CourseTemplate(weekday: 7, startMinutes: 10 * 60 + 15, endMinutes: 12 * 60 + 15, institutionIndex: 2, studentName: "江晚晴"),
+            CourseTemplate(weekday: 7, startMinutes: 14 * 60 + 50, endMinutes: 16 * 60 + 50, institutionIndex: 0, studentName: "宋予墨"),
+            CourseTemplate(weekday: 7, startMinutes: 19 * 60 + 30, endMinutes: 21 * 60 + 30, institutionIndex: 1, studentName: "温书瑶")
         ]
 
         var sessions: [CourseSession] = []
@@ -56,7 +89,8 @@ enum SampleData {
             guard let weekStart = ScheduleEngine.weekStart(forWeekNumber: week, semesterStartKey: termStartKey) else { continue }
             for template in templates {
                 let date = ScheduleEngine.addDays(weekStart, template.weekday - 1)
-                guard let period = ScheduleEngine.period(forStartMinutes: template.startMinutes, in: periods) else { continue }
+                guard let period = ScheduleEngine.period(forStartMinutes: template.startMinutes, in: periods),
+                      let student = studentByName[template.studentName] else { continue }
                 let session = CourseSession(
                     batchID: UUID(),
                     date: ScheduleEngine.dateKey(from: date),
@@ -64,8 +98,9 @@ enum SampleData {
                     startMinutes: template.startMinutes,
                     endMinutes: template.endMinutes,
                     institutionID: institutions[template.institutionIndex].id,
-                    studentName: template.studentName,
-                    customPrice: template.customPrice
+                    studentName: student.name,
+                    customPrice: nil,
+                    studentID: student.id
                 )
                 sessions.append(session)
             }
@@ -77,6 +112,7 @@ enum SampleData {
             totalWeeks: 24,
             periods: periods,
             institutions: institutions,
+            students: students,
             sessions: sessions,
             isSampleData: true
         )

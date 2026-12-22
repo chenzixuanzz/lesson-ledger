@@ -17,6 +17,7 @@ struct ScheduleView: View {
     @State private var editingSession: CourseSession?
     @State private var singleDraft: SingleSessionDraft?
     @State private var showTermSettings = false
+    @AppStorage("scheduleShowsPrices") private var showsPrices: Bool = true
 
     private var isWide: Bool { sizeClass == .regular }
     private var weekStart: Date { ScheduleEngine.startOfWeek(for: anchorDate) }
@@ -72,7 +73,7 @@ struct ScheduleView: View {
                             EmptyStateView(
                                 icon: "building.2",
                                 title: "先添加一个机构",
-                                message: "设置机构名称、每节课的课时费和每月发薪日，就可以开始排课并自动结算。",
+                                message: "设置机构名称和发薪日，并在排课时添加学生和该学生的课时费，就可以开始排课并自动结算。",
                                 buttonTitle: "去添加机构",
                                 action: onOpenInstitutions
                             )
@@ -85,6 +86,8 @@ struct ScheduleView: View {
                                 sessions: sessionsThisWeek,
                                 periods: store.data.periods,
                                 institutions: store.data.institutions,
+                                students: store.data.students,
+                                showsPrices: showsPrices,
                                 isWide: isWide,
                                 onTapSession: { session in
                                     editingSession = session
@@ -93,6 +96,14 @@ struct ScheduleView: View {
                                     singleDraft = SingleSessionDraft(date: date, period: period)
                                 }
                             )
+
+                            if !showsPrices {
+                                Text("当前已隐藏课时费，这份课表可以直接发给家长查看空余时段；点击右上角眼睛图标可恢复显示价格。")
+                                    .font(.caption)
+                                    .foregroundStyle(Theme.accent)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .padding(.horizontal, 4)
+                            }
 
                             if !legendInstitutions.isEmpty {
                                 legend
@@ -120,29 +131,43 @@ struct ScheduleView: View {
             .toolbarBackground(.visible, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
+                    HStack(spacing: 8) {
                         Button {
-                            showBatchAdd = true
+                            showsPrices.toggle()
                         } label: {
-                            Label("批量添加课程", systemImage: "calendar.badge.plus")
+                            Image(systemName: showsPrices ? "eye" : "eye.slash")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(Theme.ink)
+                                .frame(width: 36, height: 36)
+                                .background(Circle().fill(Theme.surface))
+                                .overlay(Circle().stroke(Theme.line, lineWidth: 1))
                         }
+                        .accessibilityLabel(showsPrices ? "隐藏课时费" : "显示课时费")
 
-                        Button {
-                            guard let period = store.data.periods.first else { return }
-                            singleDraft = SingleSessionDraft(date: anchorDate, period: period)
+                        Menu {
+                            Button {
+                                showBatchAdd = true
+                            } label: {
+                                Label("批量添加课程", systemImage: "calendar.badge.plus")
+                            }
+
+                            Button {
+                                guard let period = store.data.periods.first else { return }
+                                singleDraft = SingleSessionDraft(date: anchorDate, period: period)
+                            } label: {
+                                Label("添加单节课程", systemImage: "plus.circle")
+                            }
+                            .disabled(store.data.institutions.isEmpty || store.data.periods.isEmpty)
                         } label: {
-                            Label("添加单节课程", systemImage: "plus.circle")
+                            Image(systemName: "plus")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(Theme.ink)
+                                .frame(width: 36, height: 36)
+                                .background(Circle().fill(Theme.surface))
+                                .overlay(Circle().stroke(Theme.line, lineWidth: 1))
                         }
-                        .disabled(store.data.institutions.isEmpty || store.data.periods.isEmpty)
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(Theme.ink)
-                            .frame(width: 36, height: 36)
-                            .background(Circle().fill(Theme.surface))
-                            .overlay(Circle().stroke(Theme.line, lineWidth: 1))
+                        .accessibilityLabel("添加课程")
                     }
-                    .accessibilityLabel("添加课程")
                 }
             }
             .sheet(isPresented: $showBatchAdd) {
@@ -241,7 +266,10 @@ struct ScheduleView: View {
             summaryDivider
             summaryMetric(value: "\(activeDayCount) 天", label: "要出门")
             summaryDivider
-            summaryMetric(value: ScheduleEngine.currency(weekTotal), label: "预计课时费")
+            summaryMetric(
+                value: showsPrices ? ScheduleEngine.currency(weekTotal) : "已隐藏",
+                label: showsPrices ? "预计课时费" : "课时费"
+            )
         }
         .padding(.vertical, 13)
         .padding(.horizontal, 6)

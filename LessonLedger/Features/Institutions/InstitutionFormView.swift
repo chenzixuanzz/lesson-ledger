@@ -1,15 +1,24 @@
 import SwiftUI
 
+private struct StudentDraft: Identifiable {
+    let id: UUID
+    var name: String
+    var grade: String
+    var priceText: String
+}
+
 struct InstitutionFormView: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
 
     let institution: Institution?
+    private let institutionID: UUID
 
     @State private var name: String
-    @State private var priceText: String
     @State private var payday: Payday
     @State private var colorIndex: Int
+    @State private var studentDrafts: [StudentDraft]
+    @State private var originalStudentIDs: Set<UUID>
     @State private var showError = false
     @State private var errorMessage = ""
     @State private var showDeleteConfirm = false
@@ -17,15 +26,30 @@ struct InstitutionFormView: View {
 
     private enum Field: Hashable {
         case name
-        case price
+        case studentName(UUID)
+        case studentGrade(UUID)
+        case studentPrice(UUID)
     }
 
-    init(institution: Institution? = nil, suggestedColorIndex: Int = 0) {
+    init(
+        institution: Institution? = nil,
+        suggestedColorIndex: Int = 0,
+        existingStudents: [Student] = []
+    ) {
         self.institution = institution
+        self.institutionID = institution?.id ?? UUID()
         _name = State(initialValue: institution?.name ?? "")
-        _priceText = State(initialValue: institution.map { ScheduleEngine.plainString($0.pricePerLesson) } ?? "")
         _payday = State(initialValue: institution?.payday ?? .first)
         _colorIndex = State(initialValue: institution?.colorIndex ?? suggestedColorIndex)
+        _studentDrafts = State(initialValue: existingStudents.map { student in
+            StudentDraft(
+                id: student.id,
+                name: student.name,
+                grade: student.grade ?? "",
+                priceText: ScheduleEngine.plainString(student.pricePerLesson)
+            )
+        })
+        _originalStudentIDs = State(initialValue: Set(existingStudents.map { $0.id }))
     }
 
     private var colorColumns: [GridItem] {
@@ -37,6 +61,11 @@ struct InstitutionFormView: View {
         return store.sessionCount(for: institution.id)
     }
 
+    private var linkedStudentCount: Int {
+        guard let institution else { return 0 }
+        return store.studentCount(for: institution.id)
+    }
+
     var body: some View {
         ZStack {
             Theme.paper.ignoresSafeArea()
@@ -45,7 +74,7 @@ struct InstitutionFormView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     SheetTopBar(
                         title: institution == nil ? "新增机构" : "编辑机构",
-                        subtitle: "单价和发薪日会用于课表课时费与月度结算"
+                        subtitle: "设置发薪日，并为机构里的每位学生分别设置课时单价"
                     ) {
                         dismiss()
                     }
@@ -58,24 +87,8 @@ struct InstitutionFormView: View {
                             .focused($focusedField, equals: .name)
                     }
 
-                    FormCard("每节课单价") {
-                        HStack(spacing: 8) {
-                            Text("¥")
-                                .font(.headline)
-                                .foregroundStyle(Theme.textSecondary)
-                            TextField("如：220", text: $priceText)
-                                .keyboardType(.decimalPad)
-                                .focused($focusedField, equals: .price)
-                            Text("/ 节")
-                                .font(.subheadline)
-                                .foregroundStyle(Theme.textSecondary)
-                        }
-                        .inputSurface()
-
-                        Text("按每节课计费，不按小时折算。单节课程还可以在编辑时单独设置这一节的单价。")
-                            .font(.caption)
-                            .foregroundStyle(Theme.textSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
+                    FormCard("学生与课时费") {
+                        studentSection
                     }
 
                     FormCard("每月发薪日") {
@@ -119,8 +132,8 @@ struct InstitutionFormView: View {
                             }
                             .buttonStyle(.plain)
 
-                            if linkedSessionCount > 0 {
-                                Text("该机构下已有 \(linkedSessionCount) 节排课，删除机构会同时删除这些课程，并影响对应月份的结算。")
+                            if linkedSessionCount > 0 || linkedStudentCount > 0 {
+                                Text("该机构下已有 \(linkedStudentCount) 位学生、\(linkedSessionCount) 节排课；删除机构会同时删除这些学生和课程，并影响对应月份的结算。")
                                     .font(.caption)
                                     .foregroundStyle(Theme.textSecondary)
                                     .fixedSize(horizontal: false, vertical: true)
@@ -170,11 +183,112 @@ struct InstitutionFormView: View {
             Button("取消", role: .cancel) {}
         } message: {
             Text(linkedSessionCount > 0
-                 ? "会同时删除该机构下的 \(linkedSessionCount) 节已排课程，且无法撤销。"
-                 : "删除后无法撤销，但不会影响其他机构。")
+                 ? "会同时删除该机构下的 \(linkedStudentCount) 位学生和 \(linkedSessionCount) 节已排课程，且无法撤销。"
+                 : (linkedStudentCount > 0
+                    ? "会同时删除该机构下的 \(linkedStudentCount) 位学生，且无法撤销。"
+                    : "删除后无法撤销，但不会影响其他机构。"))
         }
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
+    }
+
+    @ViewBuilder
+    private var studentSection: some View {
+        if studentDrafts.isEmpty {
+            Text("还没有学生。点击下方「添加学生」，填写学生姓名和该学生的每节课单价。")
+                .font(.caption)
+                .foregroundStyle(Theme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            VStack(spacing: 14) {
+                ForEach($studentDrafts) { draft in
+                    studentDraftRow(draft: draft)
+                }
+            }
+        }
+
+        Button {
+            addDraft()
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "plus.circle.fill")
+                Text("添加学生")
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(Theme.ink)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 11)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Theme.surfaceMuted)
+            )
+        }
+        .buttonStyle(.plain)
+
+        Text("同一个机构可以有多位学生，每位学生有自己的每节课单价。结算时会按各自单价分别计算。")
+            .font(.caption)
+            .foregroundStyle(Theme.textSecondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func studentDraftRow(draft: Binding<StudentDraft>) -> some View {
+        let id = draft.wrappedValue.id
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                TextField("学生姓名（如：陈一诺）", text: draft.name)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .inputSurface()
+                    .focused($focusedField, equals: .studentName(id))
+
+                Button {
+                    removeDraft(id: id)
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Theme.danger)
+                        .frame(width: 44, height: 44)
+                        .background(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(Theme.dangerSoft)
+                        )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("删除学生")
+            }
+
+            HStack(spacing: 8) {
+                TextField("年级 / 备注（可选）", text: draft.grade)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .inputSurface()
+                    .focused($focusedField, equals: .studentGrade(id))
+
+                HStack(spacing: 4) {
+                    Text("¥")
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.textSecondary)
+                    TextField("单价", text: draft.priceText)
+                        .keyboardType(.decimalPad)
+                        .focused($focusedField, equals: .studentPrice(id))
+                    Text("/ 节")
+                        .font(.caption)
+                        .foregroundStyle(Theme.textSecondary)
+                }
+                .inputSurface()
+                .frame(width: 144)
+            }
+        }
+    }
+
+    private func addDraft() {
+        focusedField = nil
+        studentDrafts.append(StudentDraft(id: UUID(), name: "", grade: "", priceText: ""))
+    }
+
+    private func removeDraft(id: UUID) {
+        focusedField = nil
+        studentDrafts.removeAll { $0.id == id }
     }
 
     private func paydayButton(_ option: Payday) -> some View {
@@ -242,19 +356,51 @@ struct InstitutionFormView: View {
             return
         }
 
-        guard let price = ScheduleEngine.parsePrice(priceText), price > 0 else {
-            fail("每节课单价需要是大于 0 的数字。")
-            return
+        var studentsToSave: [Student] = []
+        var seenNames: Set<String> = []
+        for (index, draft) in studentDrafts.enumerated() {
+            let studentName = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !studentName.isEmpty else {
+                fail("请填写第 \(index + 1) 位学生的姓名，或点击右侧删除按钮移除多余的一栏。")
+                return
+            }
+            guard let price = ScheduleEngine.parsePrice(draft.priceText), price > 0 else {
+                fail("请填写「\(studentName)」的每节课单价（大于 0 的数字）。")
+                return
+            }
+            let normalized = studentName.lowercased()
+            guard !seenNames.contains(normalized) else {
+                fail("学生「\(studentName)」重复了，请合并为一位学生。")
+                return
+            }
+            seenNames.insert(normalized)
+            let grade = draft.grade.trimmingCharacters(in: .whitespacesAndNewlines)
+            studentsToSave.append(
+                Student(
+                    id: draft.id,
+                    institutionID: institutionID,
+                    name: studentName,
+                    grade: grade.isEmpty ? nil : grade,
+                    pricePerLesson: price
+                )
+            )
         }
 
+        let fallbackPrice = studentsToSave.first?.pricePerLesson
+            ?? institution?.pricePerLesson
+            ?? 0
+
         let saved = Institution(
-            id: institution?.id ?? UUID(),
+            id: institutionID,
             name: trimmedName,
             payday: payday,
-            pricePerLesson: price,
+            pricePerLesson: fallbackPrice,
             colorIndex: colorIndex
         )
-        store.saveInstitution(saved)
+
+        let currentIDs = Set(studentDrafts.map { $0.id })
+        let deletedIDs = Array(originalStudentIDs.subtracting(currentIDs))
+        store.saveInstitution(saved, students: studentsToSave, deletedStudentIDs: deletedIDs)
         dismiss()
     }
 

@@ -1,13 +1,38 @@
 import Foundation
 import Combine
+import CryptoKit
+
+enum CloudSyncState: Equatable {
+    case localOnly
+    case syncing
+    case synced(Date)
+    case conflict
+    case error(String)
+}
 
 final class AppStore: ObservableObject {
     @Published private(set) var data: AppData
-    private let fileURL: URL
+    @Published private(set) var syncState: CloudSyncState = .localOnly
+    @Published private(set) var cloudFolderName: String?
 
-    init(fileURL: URL? = nil) {
+    private let fileURL: URL
+    private let defaults: UserDefaults
+
+    private static let cloudFileName = "lesson-ledger-data.json"
+
+    private enum DefaultsKey {
+        static let cloudBookmark = "lessonledger.cloudFolderBookmark"
+        static let cloudFolderName = "lessonledger.cloudFolderName"
+        static let lastSyncedLocalHash = "lessonledger.lastSyncedLocalHash"
+        static let lastSyncedRemoteHash = "lessonledger.lastSyncedRemoteHash"
+        static let lastSyncDate = "lessonledger.lastSyncDate"
+    }
+
+    init(fileURL: URL? = nil, defaults: UserDefaults = .standard) {
         let resolvedURL = fileURL ?? Self.defaultFileURL()
         self.fileURL = resolvedURL
+        self.defaults = defaults
+
         if let loaded = Self.load(from: resolvedURL) {
             self.data = loaded
         } else {
@@ -17,6 +42,14 @@ final class AppStore: ObservableObject {
                 Self.write(sample, to: resolvedURL)
             }
         }
+
+        let hasBookmark = defaults.data(forKey: DefaultsKey.cloudBookmark) != nil
+        self.cloudFolderName = hasBookmark ? defaults.string(forKey: DefaultsKey.cloudFolderName) : nil
+        if hasBookmark, let lastDate = defaults.object(forKey: DefaultsKey.lastSyncDate) as? Date {
+            self.syncState = .synced(lastDate)
+        } else {
+            self.syncState = .localOnly
+        }
     }
 
     private static func defaultFileURL() -> URL {
@@ -25,21 +58,470 @@ final class AppStore: ObservableObject {
         return docs.appendingPathComponent("lesson-ledger-data.json")
     }
 
-    private static func load(from url: URL) -> AppData? {
-        guard let raw = try? Data(contentsOf: url) else { return nil }
-        return try? JSONDecoder().decode(AppData.self, from: raw)
+    // MARK: - Files
+
+    private static func encode(_ data: AppData) -> Data? {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return try? encoder.encode(data)
     }
 
     private static func write(_ data: AppData, to url: URL) {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        guard let raw = try? encoder.encode(data) else { return }
+        guard let raw = encode(data) else { return }
         try? raw.write(to: url, options: .atomic)
     }
 
-    private func commit(_ newData: AppData) {
+    private static func load(from url: URL) -> AppData? {
+        guard let raw = try? Data(contentsOf: url) else { return nil }
+        guard let decoded = try? JSONDecoder().decode(AppData.self, from: raw) else { return nil }
+        let migration = migrated(decoded)
+        if migration.changed {
+            write(migration.data, to: url)
+        }
+        return migration.data
+    }
+
+    private static func decodeBackup(_ raw: Data) -> (data: AppData, changed: Bool)? {
+        guard let decoded = try? JSONDecoder().decode(AppData.self, from: raw) else { return nil }
+        return migrated(decoded)
+    }
+
+    private static func canonicalData(for data: AppData) -> Data {
+        encode(data) ?? Data()
+    }
+
+    private static func fingerprint(_ raw: Data) -> String {
+        SHA256.hash(data: raw).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func commit(_ newData: AppData, pushToCloud: Bool = true) {
         data = newData
         Self.write(newData, to: fileURL)
+        if pushToCloud {
+            pushLocalToCloudIfConnected()
+        }
+    }
+
+    // MARK: - Legacy migration
+
+    /// 旧版本只有机构统一单价。这里把历史课程按「机构 + 学生姓名」迁移成学生档案：
+    /// - 把每节课原来的实际价格（单节自定义价，否则机构价）记到学生单价上；
+    /// - 如果同一学生历史上存在多个不同价格，保留与旧金额一致的明细，不改变已排课程的结算结果。
+    private static func migrated(_ input: AppData) -> (data: AppData, changed: Bool) {
+        var next = input
+        var changed = false
+        var students = next.students
+
+        let institutionsByID = Dictionary(uniqueKeysWithValues: next.institutions.map { ($0.id, $0) })
+
+        struct LegacyGroupKey: Hashable {
+            let institutionID: UUID
+            let nameKey: String
+        }
+
+        var groups: [LegacyGroupKey: [Int]] = [:]
+        for (index, session) in next.sessions.enumerated() where session.studentID == nil {
+            let trimmed = session.studentName.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let key = LegacyGroupKey(institutionID: session.institutionID, nameKey: trimmed.lowercased())
+            groups[key, default: []].append(index)
+        }
+
+        var studentIndexByKey: [LegacyGroupKey: Int] = [:]
+        for (index, student) in students.enumerated() {
+            let trimmed = student.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let key = LegacyGroupKey(institutionID: student.institutionID, nameKey: trimmed.lowercased())
+            if studentIndexByKey[key] == nil {
+                studentIndexByKey[key] = index
+            }
+        }
+
+        let sortedKeys = groups.keys.sorted { lhs, rhs in
+            if lhs.institutionID != rhs.institutionID {
+                return lhs.institutionID.uuidString < rhs.institutionID.uuidString
+            }
+            return lhs.nameKey < rhs.nameKey
+        }
+
+        for key in sortedKeys {
+            guard let sessionIndices = groups[key], !sessionIndices.isEmpty else { continue }
+            let fallbackPrice = institutionsByID[key.institutionID]?.pricePerLesson ?? .zero
+
+            var oldPriceBySessionIndex: [Int: Decimal] = [:]
+            var frequency: [String: (price: Decimal, count: Int)] = [:]
+            for index in sessionIndices {
+                let session = next.sessions[index]
+                let effective = session.customPrice ?? fallbackPrice
+                oldPriceBySessionIndex[index] = effective
+                let priceKey = ScheduleEngine.plainString(effective)
+                var entry = frequency[priceKey] ?? (price: effective, count: 0)
+                entry.count += 1
+                frequency[priceKey] = entry
+            }
+
+            let studentIndex: Int
+            if let existingIndex = studentIndexByKey[key] {
+                studentIndex = existingIndex
+            } else {
+                let originalName = next.sessions[sessionIndices[0]].studentName
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let chosenPrice = frequency.values.sorted { lhs, rhs in
+                    if lhs.count != rhs.count { return lhs.count > rhs.count }
+                    return lhs.price > rhs.price
+                }.first?.price ?? fallbackPrice
+                let student = Student(
+                    institutionID: key.institutionID,
+                    name: originalName,
+                    grade: nil,
+                    pricePerLesson: chosenPrice
+                )
+                students.append(student)
+                studentIndex = students.count - 1
+                studentIndexByKey[key] = studentIndex
+                changed = true
+            }
+
+            let student = students[studentIndex]
+            let studentPriceKey = ScheduleEngine.plainString(student.pricePerLesson)
+            for index in sessionIndices {
+                if next.sessions[index].studentID == nil {
+                    next.sessions[index].studentID = student.id
+                    changed = true
+                }
+                if let oldPrice = oldPriceBySessionIndex[index] {
+                    let oldPriceKey = ScheduleEngine.plainString(oldPrice)
+                    if oldPriceKey == studentPriceKey {
+                        if next.sessions[index].customPrice != nil {
+                            next.sessions[index].customPrice = nil
+                            changed = true
+                        }
+                    } else if next.sessions[index].customPrice == nil {
+                        next.sessions[index].customPrice = oldPrice
+                        changed = true
+                    }
+                }
+            }
+        }
+
+        let validInstitutionIDs = Set(next.institutions.map { $0.id })
+        let beforeCount = students.count
+        students.removeAll { !validInstitutionIDs.contains($0.institutionID) }
+        if students.count != beforeCount {
+            changed = true
+        }
+
+        next.students = students
+        return (next, changed)
+    }
+
+    // MARK: - Backups
+
+    func exportBackupData() -> Data {
+        Self.canonicalData(for: data)
+    }
+
+    func validateBackup(_ raw: Data) -> Bool {
+        Self.decodeBackup(raw) != nil
+    }
+
+    @discardableResult
+    func importBackup(from raw: Data) -> Bool {
+        guard let decoded = Self.decodeBackup(raw) else { return false }
+        commit(decoded.data)
+        return true
+    }
+
+    // MARK: - iCloud Drive folder sync (Files picker, no paid developer account required)
+
+    var isCloudConnected: Bool {
+        defaults.data(forKey: DefaultsKey.cloudBookmark) != nil
+    }
+
+    /// 选择文件夹前先检查里面是否已有课表备份，由界面决定是载入云端还是用本机覆盖。
+    func cloudFolderHasBackup(at url: URL) -> Bool {
+        let didStart = url.startAccessingSecurityScopedResource()
+        defer { if didStart { url.stopAccessingSecurityScopedResource() } }
+        let remoteURL = url.appendingPathComponent(Self.cloudFileName)
+        return FileManager.default.fileExists(atPath: remoteURL.path)
+    }
+
+    @discardableResult
+    func connectCloudFolder(at url: URL, preferCloud: Bool) -> Bool {
+        let didStart = url.startAccessingSecurityScopedResource()
+        defer { if didStart { url.stopAccessingSecurityScopedResource() } }
+
+        let localRaw = Self.canonicalData(for: data)
+        let localHash = Self.fingerprint(localRaw)
+        let remoteURL = url.appendingPathComponent(Self.cloudFileName)
+        let folderName = url.lastPathComponent.isEmpty ? "iCloud Drive" : url.lastPathComponent
+
+        do {
+            let bookmark = try url.bookmarkData(
+                options: .minimalBookmark,
+                includingResourceValuesForKeys: nil,
+                relativeTo: nil
+            )
+
+            if let remoteRaw = try Self.readCoordinated(remoteURL) {
+                guard let remote = Self.decodeBackup(remoteRaw) else {
+                    if preferCloud {
+                        syncState = .error("这个文件夹里的课表文件无法识别，未覆盖本机数据。")
+                        return false
+                    }
+                    try Self.writeCoordinated(localRaw, to: remoteURL)
+                    storeCloudBookmark(bookmark, folderName: folderName, hash: localHash)
+                    return true
+                }
+                let remoteCanonical = Self.canonicalData(for: remote.data)
+                let remoteHash = Self.fingerprint(remoteCanonical)
+                if preferCloud {
+                    if remoteHash != localHash {
+                        data = remote.data
+                        Self.write(remote.data, to: fileURL)
+                    }
+                    storeCloudBookmark(bookmark, folderName: folderName, hash: remoteHash)
+                } else {
+                    try Self.writeCoordinated(localRaw, to: remoteURL)
+                    storeCloudBookmark(bookmark, folderName: folderName, hash: localHash)
+                }
+            } else {
+                try Self.writeCoordinated(localRaw, to: remoteURL)
+                storeCloudBookmark(bookmark, folderName: folderName, hash: localHash)
+            }
+            return true
+        } catch {
+            syncState = .error("连接同步文件夹失败：\(error.localizedDescription)")
+            return false
+        }
+    }
+
+    func disconnectCloudFolder() {
+        defaults.removeObject(forKey: DefaultsKey.cloudBookmark)
+        defaults.removeObject(forKey: DefaultsKey.cloudFolderName)
+        defaults.removeObject(forKey: DefaultsKey.lastSyncedLocalHash)
+        defaults.removeObject(forKey: DefaultsKey.lastSyncedRemoteHash)
+        defaults.removeObject(forKey: DefaultsKey.lastSyncDate)
+        cloudFolderName = nil
+        syncState = .localOnly
+    }
+
+    /// 打开 App、进入备份页或点击「立即同步」时调用。
+    func syncNow() {
+        guard isCloudConnected else {
+            syncState = .localOnly
+            return
+        }
+        guard let folderURL = resolveCloudFolderURL() else {
+            syncState = .error("找不到原来的同步文件夹，请重新选择。")
+            return
+        }
+
+        let didStart = folderURL.startAccessingSecurityScopedResource()
+        defer { if didStart { folderURL.stopAccessingSecurityScopedResource() } }
+
+        syncState = .syncing
+        let localRaw = Self.canonicalData(for: data)
+        let localHash = Self.fingerprint(localRaw)
+        let remoteURL = folderURL.appendingPathComponent(Self.cloudFileName)
+
+        do {
+            guard let remoteRaw = try Self.readCoordinated(remoteURL) else {
+                try Self.writeCoordinated(localRaw, to: remoteURL)
+                markSynced(hash: localHash)
+                return
+            }
+            guard let remote = Self.decodeBackup(remoteRaw) else {
+                syncState = .error("云端课表文件无法识别，未覆盖本机数据。")
+                return
+            }
+            let remoteCanonical = Self.canonicalData(for: remote.data)
+            let remoteHash = Self.fingerprint(remoteCanonical)
+
+            if remoteHash == localHash {
+                markSynced(hash: localHash)
+                return
+            }
+
+            let lastLocalHash = defaults.string(forKey: DefaultsKey.lastSyncedLocalHash)
+            let lastRemoteHash = defaults.string(forKey: DefaultsKey.lastSyncedRemoteHash)
+            let localChanged = lastLocalHash == nil || localHash != lastLocalHash
+            let remoteChanged = lastRemoteHash == nil || remoteHash != lastRemoteHash
+
+            if remoteChanged && !localChanged {
+                data = remote.data
+                Self.write(remote.data, to: fileURL)
+                markSynced(hash: remoteHash)
+            } else if localChanged && !remoteChanged {
+                try Self.writeCoordinated(localRaw, to: remoteURL)
+                markSynced(hash: localHash)
+            } else {
+                syncState = .conflict
+            }
+        } catch {
+            syncState = .error("同步失败：\(error.localizedDescription)")
+        }
+    }
+
+    @discardableResult
+    func resolveConflictPreferCloud() -> Bool {
+        guard let folderURL = resolveCloudFolderURL() else {
+            syncState = .error("找不到同步文件夹，请重新选择。")
+            return false
+        }
+        let didStart = folderURL.startAccessingSecurityScopedResource()
+        defer { if didStart { folderURL.stopAccessingSecurityScopedResource() } }
+
+        let remoteURL = folderURL.appendingPathComponent(Self.cloudFileName)
+        do {
+            guard let remoteRaw = try Self.readCoordinated(remoteURL),
+                  let remote = Self.decodeBackup(remoteRaw) else {
+                syncState = .error("云端课表文件无法读取，未覆盖本机数据。")
+                return false
+            }
+            let remoteHash = Self.fingerprint(Self.canonicalData(for: remote.data))
+            data = remote.data
+            Self.write(remote.data, to: fileURL)
+            markSynced(hash: remoteHash)
+            return true
+        } catch {
+            syncState = .error("读取云端数据失败：\(error.localizedDescription)")
+            return false
+        }
+    }
+
+    @discardableResult
+    func forcePushLocalToCloud() -> Bool {
+        guard isCloudConnected else {
+            syncState = .localOnly
+            return false
+        }
+        guard let folderURL = resolveCloudFolderURL() else {
+            syncState = .error("找不到同步文件夹，请重新选择。")
+            return false
+        }
+        let didStart = folderURL.startAccessingSecurityScopedResource()
+        defer { if didStart { folderURL.stopAccessingSecurityScopedResource() } }
+
+        let localRaw = Self.canonicalData(for: data)
+        let localHash = Self.fingerprint(localRaw)
+        let remoteURL = folderURL.appendingPathComponent(Self.cloudFileName)
+        do {
+            try Self.writeCoordinated(localRaw, to: remoteURL)
+            markSynced(hash: localHash)
+            return true
+        } catch {
+            syncState = .error("写入云端失败：\(error.localizedDescription)")
+            return false
+        }
+    }
+
+    private func pushLocalToCloudIfConnected() {
+        guard isCloudConnected else { return }
+        guard let folderURL = resolveCloudFolderURL() else {
+            syncState = .error("找不到原来的同步文件夹，请到「备份」页重新选择。")
+            return
+        }
+        let didStart = folderURL.startAccessingSecurityScopedResource()
+        defer { if didStart { folderURL.stopAccessingSecurityScopedResource() } }
+
+        let localRaw = Self.canonicalData(for: data)
+        let localHash = Self.fingerprint(localRaw)
+        let remoteURL = folderURL.appendingPathComponent(Self.cloudFileName)
+
+        do {
+            if let remoteRaw = try Self.readCoordinated(remoteURL) {
+                guard let remote = Self.decodeBackup(remoteRaw) else {
+                    syncState = .error("云端课表文件无法识别，未自动覆盖；可到「备份」页手动选择用本机覆盖云端。")
+                    return
+                }
+                let remoteHash = Self.fingerprint(Self.canonicalData(for: remote.data))
+                let lastRemoteHash = defaults.string(forKey: DefaultsKey.lastSyncedRemoteHash)
+                if remoteHash != localHash, lastRemoteHash != remoteHash {
+                    syncState = .conflict
+                    return
+                }
+            }
+            try Self.writeCoordinated(localRaw, to: remoteURL)
+            markSynced(hash: localHash)
+        } catch {
+            syncState = .error("写入同步文件夹失败：\(error.localizedDescription)")
+        }
+    }
+
+    private func resolveCloudFolderURL() -> URL? {
+        guard let bookmark = defaults.data(forKey: DefaultsKey.cloudBookmark) else { return nil }
+        var isStale = false
+        do {
+            let url = try URL(
+                resolvingBookmarkData: bookmark,
+                options: [],
+                relativeTo: nil,
+                bookmarkDataIsStale: &isStale
+            )
+            if isStale,
+               let refreshed = try? url.bookmarkData(
+                   options: .minimalBookmark,
+                   includingResourceValuesForKeys: nil,
+                   relativeTo: nil
+               ) {
+                defaults.set(refreshed, forKey: DefaultsKey.cloudBookmark)
+            }
+            return url
+        } catch {
+            return nil
+        }
+    }
+
+    private func storeCloudBookmark(_ bookmark: Data, folderName: String, hash: String) {
+        let now = Date()
+        defaults.set(bookmark, forKey: DefaultsKey.cloudBookmark)
+        defaults.set(folderName, forKey: DefaultsKey.cloudFolderName)
+        defaults.set(hash, forKey: DefaultsKey.lastSyncedLocalHash)
+        defaults.set(hash, forKey: DefaultsKey.lastSyncedRemoteHash)
+        defaults.set(now, forKey: DefaultsKey.lastSyncDate)
+        cloudFolderName = folderName
+        syncState = .synced(now)
+    }
+
+    private func markSynced(hash: String) {
+        let now = Date()
+        defaults.set(hash, forKey: DefaultsKey.lastSyncedLocalHash)
+        defaults.set(hash, forKey: DefaultsKey.lastSyncedRemoteHash)
+        defaults.set(now, forKey: DefaultsKey.lastSyncDate)
+        syncState = .synced(now)
+    }
+
+    private static func readCoordinated(_ url: URL) throws -> Data? {
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        let coordinator = NSFileCoordinator(filePresenter: nil)
+        var coordinationError: NSError?
+        var result: Data?
+        var readError: Error?
+        coordinator.coordinate(readingItemAt: url, options: [], error: &coordinationError) { targetURL in
+            do {
+                result = try Data(contentsOf: targetURL)
+            } catch {
+                readError = error
+            }
+        }
+        if let coordinationError { throw coordinationError }
+        if let readError { throw readError }
+        return result
+    }
+
+    private static func writeCoordinated(_ data: Data, to url: URL) throws {
+        let coordinator = NSFileCoordinator(filePresenter: nil)
+        var coordinationError: NSError?
+        var writeError: Error?
+        coordinator.coordinate(writingItemAt: url, options: [], error: &coordinationError) { targetURL in
+            do {
+                try data.write(to: targetURL, options: .atomic)
+            } catch {
+                writeError = error
+            }
+        }
+        if let coordinationError { throw coordinationError }
+        if let writeError { throw writeError }
     }
 
     // MARK: - Lookups
@@ -48,9 +530,27 @@ final class AppStore: ObservableObject {
         data.institutions.first { $0.id == id }
     }
 
+    func student(for id: UUID?) -> Student? {
+        guard let id else { return nil }
+        return data.students.first { $0.id == id }
+    }
+
+    func students(for institutionID: UUID) -> [Student] {
+        data.students
+            .filter { $0.institutionID == institutionID }
+            .sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
+    }
+
+    func studentCount(for institutionID: UUID) -> Int {
+        data.students.filter { $0.institutionID == institutionID }.count
+    }
+
     func price(for session: CourseSession) -> Decimal {
         if let customPrice = session.customPrice {
             return customPrice
+        }
+        if let student = student(for: session.studentID) {
+            return student.pricePerLesson
         }
         return institution(for: session.institutionID)?.pricePerLesson ?? .zero
     }
@@ -96,19 +596,98 @@ final class AppStore: ObservableObject {
 
     // MARK: - Mutations
 
-    func saveInstitution(_ institution: Institution) {
+    func saveInstitution(
+        _ institution: Institution,
+        students: [Student] = [],
+        deletedStudentIDs: [UUID] = []
+    ) {
         var next = data
         if let index = next.institutions.firstIndex(where: { $0.id == institution.id }) {
             next.institutions[index] = institution
         } else {
             next.institutions.append(institution)
         }
+
+        let deletedSet = Set(deletedStudentIDs)
+        if !deletedSet.isEmpty {
+            let deletedPrices = Dictionary(
+                uniqueKeysWithValues: next.students
+                    .filter { deletedSet.contains($0.id) }
+                    .map { ($0.id, $0.pricePerLesson) }
+            )
+            for index in next.sessions.indices {
+                guard let sid = next.sessions[index].studentID, deletedSet.contains(sid) else { continue }
+                if let price = deletedPrices[sid] {
+                    next.sessions[index].customPrice = price
+                }
+                next.sessions[index].studentID = nil
+            }
+            next.students.removeAll { deletedSet.contains($0.id) }
+        }
+
+        for student in students where student.institutionID == institution.id {
+            if let index = next.students.firstIndex(where: { $0.id == student.id }) {
+                next.students[index] = student
+            } else {
+                next.students.append(student)
+            }
+            for sessionIndex in next.sessions.indices where next.sessions[sessionIndex].studentID == student.id {
+                next.sessions[sessionIndex].studentName = student.name
+            }
+        }
+        commit(next)
+    }
+
+    func saveStudent(_ student: Student) {
+        var next = data
+        if let index = next.students.firstIndex(where: { $0.id == student.id }) {
+            next.students[index] = student
+        } else {
+            next.students.append(student)
+        }
+        for sessionIndex in next.sessions.indices where next.sessions[sessionIndex].studentID == student.id {
+            next.sessions[sessionIndex].studentName = student.name
+        }
+        commit(next)
+    }
+
+    func saveStudentAndSession(_ student: Student, session: CourseSession) {
+        var next = data
+        if let index = next.students.firstIndex(where: { $0.id == student.id }) {
+            next.students[index] = student
+        } else {
+            next.students.append(student)
+        }
+        for sessionIndex in next.sessions.indices where next.sessions[sessionIndex].studentID == student.id {
+            next.sessions[sessionIndex].studentName = student.name
+        }
+        if let index = next.sessions.firstIndex(where: { $0.id == session.id }) {
+            next.sessions[index] = session
+        } else {
+            next.sessions.append(session)
+        }
+        commit(next)
+    }
+
+    func saveStudentAndAddSessions(_ student: Student, sessions: [CourseSession]) {
+        guard !sessions.isEmpty else { return }
+        var next = data
+        if let index = next.students.firstIndex(where: { $0.id == student.id }) {
+            next.students[index] = student
+        } else {
+            next.students.append(student)
+        }
+        for sessionIndex in next.sessions.indices where next.sessions[sessionIndex].studentID == student.id {
+            next.sessions[sessionIndex].studentName = student.name
+        }
+        next.sessions.append(contentsOf: sessions)
         commit(next)
     }
 
     func deleteInstitution(_ id: UUID) {
         var next = data
         next.institutions.removeAll { $0.id == id }
+        next.students.removeAll { $0.institutionID == id }
         next.sessions.removeAll { $0.institutionID == id }
         commit(next)
     }
@@ -157,6 +736,7 @@ final class AppStore: ObservableObject {
     func clearAll() {
         var next = data
         next.institutions = []
+        next.students = []
         next.sessions = []
         next.isSampleData = false
         commit(next)

@@ -4,10 +4,12 @@ enum AppTab: Hashable {
     case schedule
     case settlement
     case institutions
+    case backup
 }
 
 struct RootView: View {
     @EnvironmentObject private var store: AppStore
+    @Environment(\.scenePhase) private var scenePhase
     @State private var selectedTab: AppTab = .schedule
 
     var body: some View {
@@ -33,7 +35,21 @@ struct RootView: View {
                     Label("机构", systemImage: "building.2")
                 }
                 .tag(AppTab.institutions)
+
+            BackupView()
+                .tabItem {
+                    Label("备份", systemImage: "icloud")
+                }
+                .tag(AppTab.backup)
         }
         .tint(Theme.accent)
+        .onAppear {
+            store.syncNow()
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .active {
+                store.syncNow()
+            }
+        }
     }
 }

@@ -20,16 +20,19 @@ struct BatchAddView: View {
     @State private var startTime: Date = ScheduleEngine.dateForTime(minutes: 19 * 60)
     @State private var endTime: Date = ScheduleEngine.dateForTime(minutes: 21 * 60)
     @State private var institutionID: UUID?
+    @State private var studentID: UUID?
     @State private var studentName: String = ""
-    @State private var priceText: String = ""
+    @State private var studentGrade: String = ""
+    @State private var studentPriceText: String = ""
     @State private var didPrepare = false
     @State private var showError = false
     @State private var errorMessage = ""
     @FocusState private var focusedField: Field?
 
     private enum Field: Hashable {
-        case student
-        case price
+        case studentName
+        case studentGrade
+        case studentPrice
     }
 
     private var weekColumns: [GridItem] {
@@ -76,6 +79,16 @@ struct BatchAddView: View {
         return store.institution(for: institutionID)
     }
 
+    private var institutionStudents: [Student] {
+        guard let institutionID else { return [] }
+        return store.students(for: institutionID)
+    }
+
+    private var selectedStudent: Student? {
+        guard let studentID else { return nil }
+        return institutionStudents.first { $0.id == studentID }
+    }
+
     private var generatedCount: Int {
         selectedWeeks.count * selectedWeekdays.count
     }
@@ -104,7 +117,7 @@ struct BatchAddView: View {
                         EmptyStateView(
                             icon: "building.2",
                             title: "还没有机构",
-                            message: "请先到「机构」页添加机构和课时单价，再回来批量排课。"
+                            message: "请先到「机构」页添加机构和发薪日，再回来批量排课。"
                         )
                     } else {
                         weeksCard
@@ -241,13 +254,16 @@ struct BatchAddView: View {
     }
 
     private var lessonCard: some View {
-        FormCard("机构与学生") {
+        FormCard("机构、学生与课时费") {
             HStack {
                 Text("机构")
                     .font(.subheadline)
                     .foregroundStyle(Theme.textPrimary)
                 Spacer()
-                Picker("机构", selection: $institutionID) {
+                Picker("机构", selection: Binding<UUID?>(
+                    get: { institutionID },
+                    set: { newID in selectInstitution(newID) }
+                )) {
                     ForEach(store.data.institutions) { institution in
                         Text(institution.name).tag(Optional(institution.id))
                     }
@@ -258,32 +274,94 @@ struct BatchAddView: View {
             }
 
             if let institution = selectedInstitution {
-                Text("机构默认课时费 \(ScheduleEngine.currency(institution.pricePerLesson)) / 节 · \(institution.payday.title)发薪")
+                Text("\(institution.payday.title)发薪 · 已有 \(institutionStudents.count) 位学生")
                     .font(.caption)
                     .foregroundStyle(Theme.textSecondary)
             }
 
-            VStack(alignment: .leading, spacing: 7) {
-                FieldLabel("学生 / 课程名称")
-                TextField("如：陈一诺 / 一对二", text: $studentName)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .inputSurface()
-                    .focused($focusedField, equals: .student)
+            HStack {
+                Text("学生")
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.textPrimary)
+                Spacer()
+                Picker("学生", selection: Binding<UUID?>(
+                    get: { studentID },
+                    set: { newID in selectStudent(newID) }
+                )) {
+                    ForEach(institutionStudents) { student in
+                        Text(studentOptionTitle(student)).tag(Optional(student.id))
+                    }
+                    Text("＋ 新增学生").tag(Optional<UUID>.none)
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .tint(Theme.textPrimary)
             }
 
-            VStack(alignment: .leading, spacing: 7) {
-                FieldLabel("本节单价（可选）")
-                TextField(pricePlaceholder, text: $priceText)
-                    .keyboardType(.decimalPad)
-                    .inputSurface()
-                    .focused($focusedField, equals: .price)
-                Text("不填就按机构单价计算；填写后，这一批课程都按该单价结算。")
-                    .font(.caption)
-                    .foregroundStyle(Theme.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
+            if selectedStudent != nil {
+                VStack(alignment: .leading, spacing: 7) {
+                    FieldLabel("该学生单价")
+                    priceInput
+                    Text("修改后会同步更新这位学生的每节课单价；这一批课程都按该单价结算。")
+                        .font(.caption)
+                        .foregroundStyle(Theme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 7) {
+                    FieldLabel("新学生姓名")
+                    TextField("如：陈一诺 / 一对二（小班）", text: $studentName)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .inputSurface()
+                        .focused($focusedField, equals: .studentName)
+                }
+
+                VStack(alignment: .leading, spacing: 7) {
+                    FieldLabel("年级 / 备注（可选）")
+                    TextField("如：初二", text: $studentGrade)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .inputSurface()
+                        .focused($focusedField, equals: .studentGrade)
+                }
+
+                VStack(alignment: .leading, spacing: 7) {
+                    FieldLabel("该学生单价")
+                    priceInput
+                    if let institution = selectedInstitution {
+                        Text("保存后会自动归到「\(institution.name)」名下，并记为该学生的每节课单价；之后给这个学生排课可直接选择。")
+                            .font(.caption)
+                            .foregroundStyle(Theme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
             }
+
+            Text("要给同一机构的另一位学生排课，保存后再点一次批量添加，选择同一个机构并点「＋ 新增学生」即可。")
+                .font(.caption)
+                .foregroundStyle(Theme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    private var priceInput: some View {
+        HStack(spacing: 8) {
+            Text("¥")
+                .font(.headline)
+                .foregroundStyle(Theme.textSecondary)
+            TextField("如：220", text: $studentPriceText)
+                .keyboardType(.decimalPad)
+                .focused($focusedField, equals: .studentPrice)
+            Text("/ 节")
+                .font(.subheadline)
+                .foregroundStyle(Theme.textSecondary)
+        }
+        .inputSurface()
+    }
+
+    private func studentOptionTitle(_ student: Student) -> String {
+        "\(student.displayName) · \(ScheduleEngine.currency(student.pricePerLesson)) / 节"
     }
 
     private var previewCard: some View {
@@ -356,30 +434,21 @@ struct BatchAddView: View {
         return sorted.map { ScheduleEngine.weekdayName($0) }.joined(separator: "、")
     }
 
-    private var pricePlaceholder: String {
-        if let institution = selectedInstitution {
-            return "默认 \(ScheduleEngine.currency(institution.pricePerLesson)) / 节"
-        }
-        return "按机构默认单价"
-    }
-
     private var previewSubtitle: String {
-        "已选 \(selectedWeeks.count) 周 · \(selectedWeekdays.count) 个星期 · 每节 \(ScheduleEngine.timeText(minutes: startMinutes))–\(ScheduleEngine.timeText(minutes: endMinutes))"
+        var text = "已选 \(selectedWeeks.count) 周 · \(selectedWeekdays.count) 个星期 · 每节 \(ScheduleEngine.timeText(minutes: startMinutes))–\(ScheduleEngine.timeText(minutes: endMinutes))"
+        let who = selectedStudent?.displayName ?? studentName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !who.isEmpty {
+            text += " · \(who)"
+        }
+        return text
     }
 
     private var estimateText: String? {
-        guard generatedCount > 0, let institution = selectedInstitution else { return nil }
-        let trimmed = priceText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let unitPrice: Decimal
-        if trimmed.isEmpty {
-            unitPrice = institution.pricePerLesson
-        } else if let parsed = ScheduleEngine.parsePrice(trimmed), parsed > 0 {
-            unitPrice = parsed
-        } else {
-            return nil
-        }
+        guard generatedCount > 0 else { return nil }
+        let trimmed = studentPriceText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let unitPrice = ScheduleEngine.parsePrice(trimmed), unitPrice > 0 else { return nil }
         let total = unitPrice * Decimal(generatedCount)
-        return "预计课时费 \(ScheduleEngine.currency(unitPrice)) × \(generatedCount) = \(ScheduleEngine.currency(total))"
+        return "按 \(ScheduleEngine.currency(unitPrice)) / 节 × \(generatedCount) 节 = \(ScheduleEngine.currency(total))"
     }
 
     // MARK: - Actions
@@ -405,7 +474,46 @@ struct BatchAddView: View {
             selectedWeekdays = [1]
         }
 
-        institutionID = store.data.institutions.first?.id
+        if let firstInstitution = store.data.institutions.first?.id {
+            selectInstitution(firstInstitution)
+        }
+    }
+
+    private func selectInstitution(_ newID: UUID?) {
+        guard newID != institutionID else { return }
+        institutionID = newID
+        guard let newID else {
+            studentID = nil
+            return
+        }
+        let students = store.students(for: newID)
+        if let first = students.first {
+            applyStudent(first)
+        } else {
+            studentID = nil
+            studentName = ""
+            studentGrade = ""
+            studentPriceText = ""
+        }
+    }
+
+    private func selectStudent(_ newID: UUID?) {
+        guard newID != studentID else { return }
+        studentID = newID
+        if let newID, let student = institutionStudents.first(where: { $0.id == newID }) {
+            applyStudent(student)
+        } else {
+            studentName = ""
+            studentGrade = ""
+            studentPriceText = ""
+        }
+    }
+
+    private func applyStudent(_ student: Student) {
+        studentID = student.id
+        studentName = student.name
+        studentGrade = student.grade ?? ""
+        studentPriceText = ScheduleEngine.plainString(student.pricePerLesson)
     }
 
     private func toggleWeek(_ number: Int) {
@@ -454,12 +562,6 @@ struct BatchAddView: View {
             return
         }
 
-        let name = studentName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else {
-            fail("请填写学生或课程名称。")
-            return
-        }
-
         let start = ScheduleEngine.minutesFromTime(startTime)
         let end = ScheduleEngine.minutesFromTime(endTime)
         guard end > start else {
@@ -467,14 +569,37 @@ struct BatchAddView: View {
             return
         }
 
-        var customPrice: Decimal?
-        let trimmedPrice = priceText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedPrice.isEmpty {
-            guard let parsed = ScheduleEngine.parsePrice(trimmedPrice), parsed > 0 else {
-                fail("本节单价需要是大于 0 的数字，或者留空按机构单价计算。")
+        let trimmedPrice = studentPriceText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let unitPrice = ScheduleEngine.parsePrice(trimmedPrice), unitPrice > 0 else {
+            fail("该学生的每节课单价需要是大于 0 的数字。")
+            return
+        }
+
+        let studentToSave: Student
+        if let selectedStudent {
+            var updated = selectedStudent
+            updated.pricePerLesson = unitPrice
+            studentToSave = updated
+        } else {
+            let name = studentName.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty else {
+                fail("请填写新学生姓名。")
                 return
             }
-            customPrice = parsed
+            let normalized = name.lowercased()
+            if institutionStudents.contains(where: {
+                $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == normalized
+            }) {
+                fail("「\(institution.name)」下已经有学生「\(name)」，请直接在上方选择；要改价，选中后修改单价即可。")
+                return
+            }
+            let grade = studentGrade.trimmingCharacters(in: .whitespacesAndNewlines)
+            studentToSave = Student(
+                institutionID: institution.id,
+                name: name,
+                grade: grade.isEmpty ? nil : grade,
+                pricePerLesson: unitPrice
+            )
         }
 
         guard let periodIndex = ScheduleEngine.periodIndex(
@@ -510,12 +635,13 @@ struct BatchAddView: View {
                 startMinutes: start,
                 endMinutes: end,
                 institutionID: institution.id,
-                studentName: name,
-                customPrice: customPrice
+                studentName: studentToSave.name,
+                customPrice: nil,
+                studentID: studentToSave.id
             )
         }
 
-        store.addSessions(sessions)
+        store.saveStudentAndAddSessions(studentToSave, sessions: sessions)
         if let firstDate = dates.first {
             onSaved(firstDate)
         }

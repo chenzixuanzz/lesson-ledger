@@ -17,6 +17,7 @@ struct SettlementView: View {
         SettlementEngine.monthSettlement(
             institutions: store.data.institutions,
             sessions: store.data.sessions,
+            students: store.data.students,
             month: selectedMonth
         )
     }
@@ -38,7 +39,7 @@ struct SettlementView: View {
                             EmptyStateView(
                                 icon: "building.2",
                                 title: "还没有可结算的机构",
-                                message: "先添加机构、设置单价和发薪日，再排入课程，这里就会按 1 号或 15 号自动汇总课时费。",
+                                message: "先添加机构、学生与各自的课时单价，再排入课程，这里就会按 1 号或 15 号自动汇总课时费。",
                                 buttonTitle: "去添加机构",
                                 action: onOpenInstitutions
                             )
@@ -150,7 +151,7 @@ struct SettlementView: View {
             HStack(spacing: 8) {
                 heroChip("\(settlement.items.count) 家机构")
                 heroChip("\(settlement.totalLessons) 节课")
-                heroChip("按发薪日归属")
+                heroChip("按学生单价")
             }
         }
         .padding(20)
@@ -178,7 +179,7 @@ struct SettlementView: View {
                 .foregroundStyle(Theme.accent)
                 .padding(.top, 1)
 
-            Text("1号发薪：统计上月1日到月末；15号发薪：统计上月15日到本月14日。只计算该机构、该结算区间内已排的课程。")
+            Text("1号发薪：统计上月1日到月末；15号发薪：统计上月15日到本月14日。只计算该机构、该结算区间内的课程，并按每位学生自己的课时单价结算。")
                 .font(.caption)
                 .foregroundStyle(Theme.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
