@@ -87,12 +87,20 @@ struct SessionFormView: View {
     }
 
     private var screenTitle: String {
-        session == nil ? "添加单节课程" : "编辑课程"
+        session == nil ? "添加单节课程" : "课程详情"
+    }
+
+    private var targetTimetableID: UUID {
+        session?.timetableID ?? store.data.activeTimetableID
+    }
+
+    private var targetTimetableName: String {
+        store.data.timetables.first(where: { $0.id == targetTimetableID })?.name ?? store.data.activeTimetable.name
     }
 
     private var screenSubtitle: String {
         let weekday = ScheduleEngine.weekdayName(ScheduleEngine.weekdayIndex(for: selectedDate))
-        return "\(ScheduleEngine.dayTitle(selectedDate)) \(weekday) · \(ScheduleEngine.timeText(minutes: startMinutes))–\(ScheduleEngine.timeText(minutes: endMinutes))"
+        return "\(ScheduleEngine.dayTitle(selectedDate)) \(weekday) · \(ScheduleEngine.timeText(minutes: startMinutes))–\(ScheduleEngine.timeText(minutes: endMinutes)) · \(targetTimetableName)"
     }
 
     var body: some View {
@@ -166,7 +174,20 @@ struct SessionFormView: View {
     }
 
     private var dateTimeCard: some View {
-        FormCard("上课日期与时间") {
+        FormCard(session == nil ? "上课日期与时间" : "调课 · 日期与时间") {
+            Text(session == nil
+                 ? "只添加到「\(targetTimetableName)」的这一周这一节，不会生成其他周的课。"
+                 : "修改日期或时间只调整这一节课，不会影响同批次其他周的固定课。")
+                .font(.caption)
+                .foregroundStyle(Theme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(Theme.accentSoft.opacity(0.55))
+                )
+
             HStack {
                 Text("日期")
                     .font(.subheadline)
@@ -595,7 +616,8 @@ struct SessionFormView: View {
             institutionID: institution.id,
             studentName: studentToSave.name,
             customPrice: customPrice,
-            studentID: studentToSave.id
+            studentID: studentToSave.id,
+            timetableID: targetTimetableID
         )
         store.saveStudentAndSession(studentToSave, session: updated)
         dismiss()

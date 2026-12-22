@@ -75,9 +75,8 @@ final class AppStore: ObservableObject {
         guard let raw = try? Data(contentsOf: url) else { return nil }
         guard let decoded = try? JSONDecoder().decode(AppData.self, from: raw) else { return nil }
         let migration = migrated(decoded)
-        if migration.changed {
-            write(migration.data, to: url)
-        }
+        // 把旧版单课表结构规范化为多课表结构并立即写回，保证本机与云端哈希稳定。
+        write(migration.data, to: url)
         return migration.data
     }
 
@@ -111,6 +110,16 @@ final class AppStore: ObservableObject {
         var next = input
         var changed = false
         var students = next.students
+
+        let validTimetableIDs = Set(next.timetables.map { $0.id })
+        for index in next.sessions.indices {
+            if let timetableID = next.sessions[index].timetableID,
+               validTimetableIDs.contains(timetableID) {
+                continue
+            }
+            next.sessions[index].timetableID = next.activeTimetableID
+            changed = true
+        }
 
         let institutionsByID = Dictionary(uniqueKeysWithValues: next.institutions.map { ($0.id, $0) })
 
@@ -568,16 +577,22 @@ final class AppStore: ObservableObject {
     }
 
     func sessions(onDateKey dateKey: String) -> [CourseSession] {
-        data.sessions
-            .filter { $0.date == dateKey }
+        let timetableID = data.activeTimetableID
+        return data.sessions
+            .filter { $0.date == dateKey && ($0.timetableID ?? timetableID) == timetableID }
             .sorted { $0.startMinutes < $1.startMinutes }
     }
 
-    func sessions(inWeekStarting weekStart: Date) -> [CourseSession] {
+    func sessions(inWeekStarting weekStart: Date, timetableID: UUID? = nil) -> [CourseSession] {
+        let targetTimetableID = timetableID ?? data.activeTimetableID
         let startKey = ScheduleEngine.dateKey(from: weekStart)
         let endKey = ScheduleEngine.dateKey(from: ScheduleEngine.addDays(weekStart, 6))
         return data.sessions
-            .filter { $0.date >= startKey && $0.date <= endKey }
+            .filter {
+                ($0.timetableID ?? targetTimetableID) == targetTimetableID
+                    && $0.date >= startKey
+                    && $0.date <= endKey
+            }
             .sorted { lhs, rhs in
                 if lhs.date != rhs.date { return lhs.date < rhs.date }
                 return lhs.startMinutes < rhs.startMinutes
@@ -661,10 +676,11 @@ final class AppStore: ObservableObject {
         for sessionIndex in next.sessions.indices where next.sessions[sessionIndex].studentID == student.id {
             next.sessions[sessionIndex].studentName = student.name
         }
-        if let index = next.sessions.firstIndex(where: { $0.id == session.id }) {
-            next.sessions[index] = session
+        let normalized = normalizedSession(session, using: next)
+        if let index = next.sessions.firstIndex(where: { $0.id == normalized.id }) {
+            next.sessions[index] = normalized
         } else {
-            next.sessions.append(session)
+            next.sessions.append(normalized)
         }
         commit(next)
     }
@@ -680,7 +696,8 @@ final class AppStore: ObservableObject {
         for sessionIndex in next.sessions.indices where next.sessions[sessionIndex].studentID == student.id {
             next.sessions[sessionIndex].studentName = student.name
         }
-        next.sessions.append(contentsOf: sessions)
+        let prepared = sessions.map { normalizedSession($0, using: next) }
+        next.sessions.append(contentsOf: prepared)
         commit(next)
     }
 
@@ -694,10 +711,11 @@ final class AppStore: ObservableObject {
 
     func saveSession(_ session: CourseSession) {
         var next = data
-        if let index = next.sessions.firstIndex(where: { $0.id == session.id }) {
-            next.sessions[index] = session
+        let normalized = normalizedSession(session, using: next)
+        if let index = next.sessions.firstIndex(where: { $0.id == normalized.id }) {
+            next.sessions[index] = normalized
         } else {
-            next.sessions.append(session)
+            next.sessions.append(normalized)
         }
         commit(next)
     }
@@ -705,7 +723,8 @@ final class AppStore: ObservableObject {
     func addSessions(_ sessions: [CourseSession]) {
         guard !sessions.isEmpty else { return }
         var next = data
-        next.sessions.append(contentsOf: sessions)
+        let prepared = sessions.map { normalizedSession($0, using: next) }
+        next.sessions.append(contentsOf: prepared)
         commit(next)
     }
 
@@ -721,12 +740,67 @@ final class AppStore: ObservableObject {
         commit(next)
     }
 
-    func updateSemester(name: String, startDate: Date, totalWeeks: Int) {
+    // MARK: - Timetables
+
+    private func normalizedSession(_ session: CourseSession, using source: AppData) -> CourseSession {
+        var result = session
+        if let id = result.timetableID, source.timetables.contains(where: { $0.id == id }) {
+            return result
+        }
+        result.timetableID = source.activeTimetableID
+        return result
+    }
+
+    func updateTimetable(_ timetable: Timetable) {
+        let trimmedName = timetable.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty else { return }
         var next = data
-        next.semesterName = name
-        next.semesterStart = ScheduleEngine.dateKey(from: ScheduleEngine.startOfWeek(for: startDate))
-        next.totalWeeks = max(1, totalWeeks)
+        guard let index = next.timetables.firstIndex(where: { $0.id == timetable.id }) else { return }
+        let startBase = ScheduleEngine.date(fromKey: timetable.startDate) ?? Date()
+        var normalized = timetable
+        normalized.name = trimmedName
+        normalized.startDate = ScheduleEngine.dateKey(from: ScheduleEngine.startOfWeek(for: startBase))
+        normalized.totalWeeks = max(1, min(60, timetable.totalWeeks))
+        next.timetables[index] = normalized
         commit(next)
+    }
+
+    @discardableResult
+    func addTimetable(name: String, startDate: Date, totalWeeks: Int) -> Timetable {
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let timetable = Timetable(
+            name: trimmedName.isEmpty ? "新假期课表" : trimmedName,
+            startDate: ScheduleEngine.dateKey(from: ScheduleEngine.startOfWeek(for: startDate)),
+            totalWeeks: max(1, min(60, totalWeeks))
+        )
+        var next = data
+        next.timetables.append(timetable)
+        next.activeTimetableID = timetable.id
+        commit(next)
+        return timetable
+    }
+
+    func setActiveTimetable(_ id: UUID) {
+        guard data.timetables.contains(where: { $0.id == id }), data.activeTimetableID != id else { return }
+        var next = data
+        next.activeTimetableID = id
+        commit(next)
+    }
+
+    @discardableResult
+    func deleteTimetable(_ id: UUID) -> Bool {
+        guard data.timetables.count > 1, data.timetables.contains(where: { $0.id == id }) else {
+            return false
+        }
+        var next = data
+        let oldActiveID = next.activeTimetableID
+        next.sessions.removeAll { ($0.timetableID ?? oldActiveID) == id }
+        next.timetables.removeAll { $0.id == id }
+        if next.activeTimetableID == id, let fallback = next.timetables.first {
+            next.activeTimetableID = fallback.id
+        }
+        commit(next)
+        return true
     }
 
     func resetToSample() {
@@ -734,7 +808,14 @@ final class AppStore: ObservableObject {
     }
 
     func clearAll() {
+        let freshTimetable = Timetable(
+            name: "我的课表",
+            startDate: ScheduleEngine.dateKey(from: ScheduleEngine.startOfWeek(for: Date())),
+            totalWeeks: 20
+        )
         var next = data
+        next.timetables = [freshTimetable]
+        next.activeTimetableID = freshTimetable.id
         next.institutions = []
         next.students = []
         next.sessions = []

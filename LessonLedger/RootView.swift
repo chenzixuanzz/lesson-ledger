@@ -2,9 +2,9 @@ import SwiftUI
 
 enum AppTab: Hashable {
     case schedule
-    case settlement
     case institutions
     case backup
+    case settlement
 }
 
 struct RootView: View {
@@ -22,14 +22,6 @@ struct RootView: View {
             }
             .tag(AppTab.schedule)
 
-            SettlementView(onOpenInstitutions: {
-                selectedTab = .institutions
-            })
-            .tabItem {
-                Label("结算", systemImage: "banknote")
-            }
-            .tag(AppTab.settlement)
-
             InstitutionsView()
                 .tabItem {
                     Label("机构", systemImage: "building.2")
@@ -41,6 +33,14 @@ struct RootView: View {
                     Label("备份", systemImage: "icloud")
                 }
                 .tag(AppTab.backup)
+
+            SettlementView(onOpenInstitutions: {
+                selectedTab = .institutions
+            })
+            .tabItem {
+                Label("课时费", systemImage: "banknote")
+            }
+            .tag(AppTab.settlement)
         }
         .tint(Theme.accent)
         .onAppear {

@@ -69,7 +69,7 @@ struct SettlementView: View {
                 .scrollIndicators(.hidden)
             }
             .background(Theme.paper.ignoresSafeArea())
-            .navigationTitle("结算")
+            .navigationTitle("课时费")
             .navigationBarTitleDisplayMode(.large)
             .toolbarBackground(Theme.paper, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)

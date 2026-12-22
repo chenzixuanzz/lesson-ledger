@@ -44,15 +44,12 @@ struct BatchAddView: View {
     }
 
     private var weekOptions: [WeekOption] {
-        let currentNumber = ScheduleEngine.weekNumber(
-            for: defaultWeekStart,
-            semesterStartKey: store.data.semesterStart
-        )
-        let maxWeek = max(store.data.totalWeeks, currentNumber, 1)
+        let timetable = store.data.activeTimetable
+        let maxWeek = max(1, timetable.totalWeeks)
         return (1...maxWeek).compactMap { number in
             guard let start = ScheduleEngine.weekStart(
                 forWeekNumber: number,
-                semesterStartKey: store.data.semesterStart
+                semesterStartKey: timetable.startDate
             ) else { return nil }
             return WeekOption(number: number, start: start, end: ScheduleEngine.addDays(start, 6))
         }
@@ -107,8 +104,8 @@ struct BatchAddView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     SheetTopBar(
-                        title: "批量添加课程",
-                        subtitle: "勾选周次和星期，一次生成多节固定课程"
+                        title: "批量添加固定课",
+                        subtitle: "勾选周次和星期，每周这个时间都是这位学生的课"
                     ) {
                         dismiss()
                     }
@@ -161,6 +158,27 @@ struct BatchAddView: View {
 
     private var weeksCard: some View {
         FormCard("选择周次") {
+            HStack(spacing: 8) {
+                Text("当前课表：\(store.data.activeTimetable.name)")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.textSecondary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                Button("全选") {
+                    selectedWeeks = Set(weekOptions.map { $0.number })
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Theme.ink)
+                .buttonStyle(.plain)
+
+                Button("清空") {
+                    selectedWeeks.removeAll()
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Theme.textSecondary)
+                .buttonStyle(.plain)
+            }
+
             LazyVGrid(columns: weekColumns, spacing: 8) {
                 ForEach(weekOptions) { option in
                     let isSelected = selectedWeeks.contains(option.number)
@@ -193,7 +211,7 @@ struct BatchAddView: View {
                 }
             }
 
-            Text("已选 \(selectedWeeks.count) 周，可同时勾选连续或不连续的周次。")
+            Text("已选 \(selectedWeeks.count) 周，可同时勾选连续或不连续的周次。共 \(weekOptions.count) 周。")
                 .font(.caption)
                 .foregroundStyle(Theme.textSecondary)
         }
@@ -457,9 +475,10 @@ struct BatchAddView: View {
         guard !didPrepare else { return }
         didPrepare = true
 
+        let timetable = store.data.activeTimetable
         let weekNumber = ScheduleEngine.weekNumber(
             for: defaultWeekStart,
-            semesterStartKey: store.data.semesterStart
+            semesterStartKey: timetable.startDate
         )
         let firstWeek = weekOptions.first?.number ?? 1
         if weekNumber >= 1 && weekOptions.contains(where: { $0.number == weekNumber }) {
@@ -627,6 +646,7 @@ struct BatchAddView: View {
         }
 
         let batchID = UUID()
+        let timetableID = store.data.activeTimetableID
         let sessions = dates.map { date in
             CourseSession(
                 batchID: batchID,
@@ -637,7 +657,8 @@ struct BatchAddView: View {
                 institutionID: institution.id,
                 studentName: studentToSave.name,
                 customPrice: nil,
-                studentID: studentToSave.id
+                studentID: studentToSave.id,
+                timetableID: timetableID
             )
         }
 

@@ -48,6 +48,16 @@ struct PeriodSlot: Identifiable, Codable, Hashable {
     var endMinutes: Int
 }
 
+/// 一份独立的课表，例如「2026年秋」「2027年暑假」。
+/// 每个课表有自己的第 1 周开始日期和总周数，机构、学生与时段在各课表之间共用。
+struct Timetable: Identifiable, Codable, Hashable {
+    var id: UUID = UUID()
+    var name: String
+    /// 第 1 周周一的日期，格式 yyyy-MM-dd。
+    var startDate: String
+    var totalWeeks: Int
+}
+
 struct CourseSession: Identifiable, Codable, Hashable {
     var id: UUID = UUID()
     var batchID: UUID?
@@ -59,31 +69,66 @@ struct CourseSession: Identifiable, Codable, Hashable {
     var studentName: String
     var customPrice: Decimal?
     var studentID: UUID? = nil
+    /// 所属课表；旧数据打开时会自动归到迁移生成的第一份课表。
+    var timetableID: UUID? = nil
 }
 
 struct AppData: Codable {
-    var semesterName: String
-    var semesterStart: String
-    var totalWeeks: Int
+    var timetables: [Timetable]
+    var activeTimetableID: UUID
     var periods: [PeriodSlot]
     var institutions: [Institution]
     var students: [Student]
     var sessions: [CourseSession]
     var isSampleData: Bool
 
+    /// 旧版单课表数据迁移时使用的固定 ID，保证本机与 iCloud 对同一份旧数据生成相同结构。
+    static let legacyTimetableID = UUID(uuidString: "00000000-0000-0000-0000-000000000001") ?? UUID()
+    static let fallbackStartKey = "2026-08-31"
+
+    var activeTimetable: Timetable {
+        if let found = timetables.first(where: { $0.id == activeTimetableID }) {
+            return found
+        }
+        if let first = timetables.first {
+            return first
+        }
+        return Timetable(
+            id: Self.legacyTimetableID,
+            name: "我的课表",
+            startDate: Self.fallbackStartKey,
+            totalWeeks: 20
+        )
+    }
+
     init(
-        semesterName: String,
-        semesterStart: String,
-        totalWeeks: Int,
+        timetables: [Timetable],
+        activeTimetableID: UUID? = nil,
         periods: [PeriodSlot],
         institutions: [Institution],
         students: [Student] = [],
         sessions: [CourseSession],
         isSampleData: Bool
     ) {
-        self.semesterName = semesterName
-        self.semesterStart = semesterStart
-        self.totalWeeks = totalWeeks
+        let resolvedTimetables: [Timetable]
+        if timetables.isEmpty {
+            resolvedTimetables = [
+                Timetable(
+                    id: Self.legacyTimetableID,
+                    name: "我的课表",
+                    startDate: Self.fallbackStartKey,
+                    totalWeeks: 20
+                )
+            ]
+        } else {
+            resolvedTimetables = timetables
+        }
+        self.timetables = resolvedTimetables
+        if let activeTimetableID, resolvedTimetables.contains(where: { $0.id == activeTimetableID }) {
+            self.activeTimetableID = activeTimetableID
+        } else {
+            self.activeTimetableID = resolvedTimetables[0].id
+        }
         self.periods = periods
         self.institutions = institutions
         self.students = students
@@ -92,37 +137,88 @@ struct AppData: Codable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case semesterName
-        case semesterStart
-        case totalWeeks
+        case timetables
+        case activeTimetableID
         case periods
         case institutions
         case students
         case sessions
         case isSampleData
+        // 旧版字段：只用于读取旧备份/旧本机数据，以及写出时兼容旧版 App。
+        case semesterName
+        case semesterStart
+        case totalWeeks
     }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        semesterName = try container.decode(String.self, forKey: .semesterName)
-        semesterStart = try container.decode(String.self, forKey: .semesterStart)
-        totalWeeks = try container.decode(Int.self, forKey: .totalWeeks)
-        periods = try container.decode([PeriodSlot].self, forKey: .periods)
-        institutions = try container.decode([Institution].self, forKey: .institutions)
-        students = try container.decodeIfPresent([Student].self, forKey: .students) ?? []
-        sessions = try container.decode([CourseSession].self, forKey: .sessions)
-        isSampleData = try container.decodeIfPresent(Bool.self, forKey: .isSampleData) ?? false
+        let decodedPeriods = try container.decode([PeriodSlot].self, forKey: .periods)
+        let decodedInstitutions = try container.decode([Institution].self, forKey: .institutions)
+        let decodedStudents = try container.decodeIfPresent([Student].self, forKey: .students) ?? []
+        var decodedSessions = try container.decode([CourseSession].self, forKey: .sessions)
+        let decodedSample = try container.decodeIfPresent(Bool.self, forKey: .isSampleData) ?? false
+
+        var decodedTimetables = try container.decodeIfPresent([Timetable].self, forKey: .timetables) ?? []
+        if decodedTimetables.isEmpty {
+            let rawLegacyName = try container.decodeIfPresent(String.self, forKey: .semesterName)
+            let legacyName = rawLegacyName?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let legacyStartRaw = try container.decodeIfPresent(String.self, forKey: .semesterStart)
+            let legacyStart: String
+            if let legacyStartRaw, let parsed = ScheduleEngine.date(fromKey: legacyStartRaw) {
+                legacyStart = ScheduleEngine.dateKey(from: ScheduleEngine.startOfWeek(for: parsed))
+            } else {
+                legacyStart = Self.fallbackStartKey
+            }
+            let legacyWeeks = max(1, try container.decodeIfPresent(Int.self, forKey: .totalWeeks) ?? 20)
+            decodedTimetables = [
+                Timetable(
+                    id: Self.legacyTimetableID,
+                    name: (legacyName?.isEmpty == false ? legacyName : nil) ?? "我的课表",
+                    startDate: legacyStart,
+                    totalWeeks: legacyWeeks
+                )
+            ]
+        }
+
+        var resolvedActiveID: UUID
+        if let decodedActive = try container.decodeIfPresent(UUID.self, forKey: .activeTimetableID),
+           decodedTimetables.contains(where: { $0.id == decodedActive }) {
+            resolvedActiveID = decodedActive
+        } else {
+            resolvedActiveID = decodedTimetables[0].id
+        }
+
+        let validTimetableIDs = Set(decodedTimetables.map { $0.id })
+        for index in decodedSessions.indices {
+            if let sessionTimetableID = decodedSessions[index].timetableID,
+               validTimetableIDs.contains(sessionTimetableID) {
+                continue
+            }
+            decodedSessions[index].timetableID = resolvedActiveID
+        }
+
+        self.timetables = decodedTimetables
+        self.activeTimetableID = resolvedActiveID
+        self.periods = decodedPeriods
+        self.institutions = decodedInstitutions
+        self.students = decodedStudents
+        self.sessions = decodedSessions
+        self.isSampleData = decodedSample
     }
 
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(semesterName, forKey: .semesterName)
-        try container.encode(semesterStart, forKey: .semesterStart)
-        try container.encode(totalWeeks, forKey: .totalWeeks)
+        let active = activeTimetable
+        try container.encode(timetables, forKey: .timetables)
+        try container.encode(activeTimetableID, forKey: .activeTimetableID)
         try container.encode(periods, forKey: .periods)
         try container.encode(institutions, forKey: .institutions)
         try container.encode(students, forKey: .students)
         try container.encode(sessions, forKey: .sessions)
         try container.encode(isSampleData, forKey: .isSampleData)
+        // 兼容旧版 App 的读取逻辑。
+        try container.encode(active.name, forKey: .semesterName)
+        try container.encode(active.startDate, forKey: .semesterStart)
+        try container.encode(active.totalWeeks, forKey: .totalWeeks)
     }
 }
