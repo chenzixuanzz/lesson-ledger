@@ -1,0 +1,59 @@
+name: Inspect Build Run
+
+on:
+  push:
+    paths:
+      - ".github/workflows/inspect-run.yml"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      REPO: ${{ github.repository }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Fetch latest iOS Build status, logs, and IPA
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          curl -sS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/$REPO/actions/workflows/ios-build.yml/runs?per_page=1" > out/runs.json
+          RUN_ID=$(python3 -c "import json; d=json.load(open('out/runs.json')); print(d['workflow_runs'][0]['id'])")
+          STATUS=$(python3 -c "import json; d=json.load(open('out/runs.json')); print(d['workflow_runs'][0]['status'])")
+          CONCLUSION=$(python3 -c "import json; d=json.load(open('out/runs.json')); print(d['workflow_runs'][0].get('conclusion') or '')")
+          HEAD_SHA=$(python3 -c "import json; d=json.load(open('out/runs.json')); print(d['workflow_runs'][0]['head_sha'][:8])")
+          echo "RUN_ID=$RUN_ID STATUS=$STATUS CONCLUSION=$CONCLUSION HEAD=$HEAD_SHA" > out/status.txt
+          rm -f out/runs.json
+          echo "no error lines captured (or build still running)" > out/errors.txt
+          if [ "$STATUS" = "completed" ]; then
+            curl -sS -L -H "Authorization: Bearer $GH_TOKEN" \
+              "https://api.github.com/repos/$REPO/actions/runs/$RUN_ID/logs" -o out/logs.zip
+            mkdir -p out/logs
+            unzip -o out/logs.zip -d out/logs >/dev/null || true
+            grep -RInE "error:|BUILD FAILED|BUILD SUCCEEDED|\*\* ARCHIVE|The following build commands failed" out/logs | head -n 400 > out/errors.txt || true
+            rm -f out/logs.zip
+            rm -rf out/logs
+            if [ "$CONCLUSION" = "success" ]; then
+              mkdir -p out/artifact
+              gh run download "$RUN_ID" --repo "$REPO" -n LessonLedger-unsigned-ipa -D out/artifact || true
+              find out/artifact -maxdepth 2 -type f -print || true
+            fi
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan build-status
+          git rm -rf --cached .
+          git add -f out
+          git commit -m "Build status $RUN_ID ($STATUS $CONCLUSION)"
+          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git"
+          git push --force origin HEAD:refs/heads/build-status
