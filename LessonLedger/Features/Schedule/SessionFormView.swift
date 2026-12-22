@@ -144,8 +144,8 @@ struct SessionFormView: View {
                         dismiss()
                     }
 
-                    dateTimeCard
                     lessonCard
+                    dateTimeCard
                     if session != nil {
                         manageCard
                     }
@@ -195,10 +195,10 @@ struct SessionFormView: View {
     }
 
     private var dateTimeCard: some View {
-        FormCard(session == nil ? "上课日期与时间" : "调课 · 日期与时间") {
+        FormCard(session == nil ? "上课日期与时间" : "日期与时间（仅这一节）") {
             Text(session == nil
-                 ? "只添加到「\(targetTimetableName)」的这一周这一节，不会生成其他周的课。"
-                 : "修改日期或时间只调整这一节课，不会影响同批次其他周的固定课。")
+                 ? "已自动带入你点击的那一天和时间，可直接微调；只添加到「\(targetTimetableName)」的这一周这一节，不会生成其他周的课。"
+                 : "修改日期或时间只调整这一节课，不会影响同批次其他周的固定课；如果要整体改每周时间，请返回课表点这节课选「整体调整每周时间」。")
                 .font(.caption)
                 .foregroundStyle(Theme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)

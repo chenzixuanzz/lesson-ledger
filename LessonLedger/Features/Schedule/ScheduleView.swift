@@ -11,7 +11,9 @@ private struct PendingCell {
     let period: PeriodSlot
 }
 
-private struct BatchSeed {
+private struct BatchSeed: Identifiable {
+    let id = UUID()
+    let date: Date
     let weekStart: Date
     let weekday: Int
     let startMinutes: Int
@@ -28,11 +30,11 @@ struct ScheduleView: View {
     @State private var didAlignTimetable = false
     @State private var showAddChoice = false
     @State private var pendingCell: PendingCell?
-    @State private var showBatchAdd = false
     @State private var editingSession: CourseSession?
     @State private var actionSession: CourseSession?
     @State private var showSessionActions = false
     @State private var rescheduleSession: CourseSession?
+    @State private var batchTimeSession: CourseSession?
     @State private var singleDraft: SingleSessionDraft?
     @State private var showSettings = false
     @State private var showBackup = false
@@ -175,14 +177,13 @@ struct ScheduleView: View {
                 cancelFreeSelection()
                 hideSessionActions(immediately: true)
             }
-            .sheet(isPresented: $showBatchAdd, onDismiss: {
-                batchSeed = nil
-            }) {
+            .sheet(item: $batchSeed) { seed in
                 BatchAddView(
-                    defaultWeekStart: batchSeed?.weekStart ?? weekStart,
-                    defaultWeekday: batchSeed?.weekday ?? defaultWeekday,
-                    defaultStartMinutes: batchSeed?.startMinutes,
-                    defaultDurationMinutes: batchSeed?.durationMinutes,
+                    defaultDate: seed.date,
+                    defaultWeekStart: seed.weekStart,
+                    defaultWeekday: seed.weekday,
+                    defaultStartMinutes: seed.startMinutes,
+                    defaultDurationMinutes: seed.durationMinutes,
                     onSaved: { firstDate in
                         anchorDate = firstDate
                     }
@@ -198,6 +199,15 @@ struct ScheduleView: View {
                     session: session,
                     onMoved: { newDate in
                         anchorDate = newDate
+                    }
+                )
+                .environmentObject(store)
+            }
+            .sheet(item: $batchTimeSession) { session in
+                BatchTimeEditView(
+                    session: session,
+                    onSaved: { date in
+                        anchorDate = date
                     }
                 )
                 .environmentObject(store)
@@ -646,8 +656,10 @@ struct ScheduleView: View {
             SessionActionOverlay(
                 session: session,
                 institutionName: session.institutionID.flatMap { store.institution(for: $0)?.name } ?? "独立学生",
+                batchCount: session.batchID.map { store.batchCount(for: $0) } ?? 0,
                 onClose: { hideSessionActions() },
                 onReschedule: { chooseReschedule(session) },
+                onBatchTime: { chooseBatchTime(session) },
                 onEdit: { chooseEdit(session) }
             )
             .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -679,6 +691,13 @@ struct ScheduleView: View {
         }
     }
 
+    private func chooseBatchTime(_ session: CourseSession) {
+        hideSessionActions()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
+            batchTimeSession = session
+        }
+    }
+
     private func chooseEdit(_ session: CourseSession) {
         hideSessionActions()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
@@ -704,6 +723,7 @@ struct ScheduleView: View {
         let targetDate = context?.date ?? anchorDate
         let period = context?.period ?? defaultPeriod ?? PeriodSlot(startMinutes: 19 * 60, endMinutes: 21 * 60)
         let seed = BatchSeed(
+            date: targetDate,
             weekStart: ScheduleEngine.startOfWeek(for: targetDate),
             weekday: max(1, min(7, ScheduleEngine.weekdayIndex(for: targetDate))),
             startMinutes: period.startMinutes,
@@ -714,7 +734,6 @@ struct ScheduleView: View {
         hideAddChoice()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
             batchSeed = seed
-            showBatchAdd = true
         }
     }
 
@@ -873,7 +892,7 @@ private struct AddCourseMethodOverlay: View {
             HStack(spacing: 6) {
                 Image(systemName: "info.circle")
                     .font(.system(size: 11, weight: .semibold))
-                Text("点课表上的空白格会自动带上那一格的时间；从下方「添加课程」进入则用默认时间。")
+                Text("点课表上的空白格会自动带入那一格的日期、星期和时间，不用再手动改；从下方「添加课程」进入则用默认日期和时间。")
                     .font(.system(size: 10.5, weight: .medium))
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -962,8 +981,10 @@ private struct AddCourseMethodOverlay: View {
 private struct SessionActionOverlay: View {
     let session: CourseSession
     let institutionName: String
+    let batchCount: Int
     let onClose: () -> Void
     let onReschedule: () -> Void
+    let onBatchTime: () -> Void
     let onEdit: () -> Void
 
     private var dateTitle: String {
@@ -1011,13 +1032,24 @@ private struct SessionActionOverlay: View {
             }
 
             optionRow(
-                icon: "arrow.left.arrow.right.circle.fill",
-                title: "调课 / 补课",
-                badge: "换时间",
-                subtitle: "学生这周临时有事？把这一节换到别的日期或时间补上；原时间会自动空出来，其他周的固定课不受影响。",
+                icon: "clock.arrow.circlepath",
+                title: "只调这一节时间",
+                badge: "单节调课",
+                subtitle: "只改这一节：迟到推迟 20 分钟、临时换个时间补课都行；原时间会自动空出来，其他周的固定课不受影响。",
                 highlighted: true,
                 action: onReschedule
             )
+
+            if batchCount > 1 {
+                optionRow(
+                    icon: "arrow.triangle.2.circlepath",
+                    title: "整体调整每周时间",
+                    badge: "整批 \(batchCount) 节",
+                    subtitle: "把这个每周固定批次的 \(batchCount) 节课统一改到新的开始时间（例如 19:30 → 19:50）；日期、星期和课时费不变。",
+                    highlighted: false,
+                    action: onBatchTime
+                )
+            }
 
             optionRow(
                 icon: "slider.horizontal.3",
@@ -1031,7 +1063,7 @@ private struct SessionActionOverlay: View {
             HStack(spacing: 6) {
                 Image(systemName: "info.circle")
                     .font(.system(size: 11, weight: .semibold))
-                Text("\(institutionName) · \(roomText) · 调课只影响这一节，不会改动同批次其他周的课。")
+                Text("\(institutionName) · \(roomText) · 单节调课只影响这一节；整体调整会影响这个固定批次的全部课程。")
                     .font(.system(size: 10.5, weight: .medium))
                     .fixedSize(horizontal: false, vertical: true)
             }

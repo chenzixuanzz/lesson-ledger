@@ -858,6 +858,20 @@ final class AppStore: ObservableObject {
         commit(next)
     }
 
+    func saveSessions(_ sessions: [CourseSession]) {
+        guard !sessions.isEmpty else { return }
+        var next = data
+        for session in sessions {
+            let normalized = normalizedSession(session, using: next)
+            if let index = next.sessions.firstIndex(where: { $0.id == normalized.id }) {
+                next.sessions[index] = normalized
+            } else {
+                next.sessions.append(normalized)
+            }
+        }
+        commit(next)
+    }
+
     func deleteSession(_ id: UUID) {
         var next = data
         next.sessions.removeAll { $0.id == id }

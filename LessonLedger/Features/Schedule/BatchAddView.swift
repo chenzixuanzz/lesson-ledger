@@ -17,6 +17,7 @@ struct BatchAddView: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
 
+    let defaultDate: Date?
     let defaultWeekStart: Date
     let defaultWeekday: Int
     var defaultStartMinutes: Int? = nil
@@ -118,6 +119,19 @@ struct BatchAddView: View {
             && generatedCount > 0
     }
 
+    private var defaultDateTitle: String? {
+        guard let defaultDate else { return nil }
+        let weekday = ScheduleEngine.weekdayName(ScheduleEngine.weekdayIndex(for: defaultDate))
+        return "\(ScheduleEngine.dayTitle(defaultDate)) \(weekday)"
+    }
+
+    private var sheetSubtitle: String {
+        if let defaultDateTitle {
+            return "已带入你点击的 \(defaultDateTitle)。先确认学生，再核对周几、时间段和要排的周次。"
+        }
+        return "先确认学生与每小时单价，再选周几、时间段和要排的周次"
+    }
+
     var body: some View {
         ZStack {
             Theme.paper.ignoresSafeArea()
@@ -126,16 +140,16 @@ struct BatchAddView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     SheetTopBar(
                         title: "批量添加固定课",
-                        subtitle: "先选周几，再选时长和开始时间，最后勾选要排的周次"
+                        subtitle: sheetSubtitle
                     ) {
                         dismiss()
                     }
 
+                    lessonCard
                     weekdaysCard
-                        timeCard
-                        weeksCard
-                        lessonCard
-                        previewCard
+                    timeCard
+                    weeksCard
+                    previewCard
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 14)
@@ -231,6 +245,19 @@ struct BatchAddView: View {
 
     private var weekdaysCard: some View {
         FormCard("每周哪几天上课") {
+            if let defaultDateTitle {
+                Text("已按你点的 \(defaultDateTitle) 自动选好对应的星期和那一周；不需要改就不用动，想改再点选。")
+                    .font(.caption)
+                    .foregroundStyle(Theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .fill(Theme.accentSoft.opacity(0.55))
+                    )
+            }
+
             LazyVGrid(columns: weekdayColumns, spacing: 6) {
                 ForEach(1...7, id: \.self) { weekday in
                     SelectionPill(
@@ -563,8 +590,9 @@ struct BatchAddView: View {
         didPrepare = true
 
         let timetable = store.data.activeTimetable
+        let anchorDate = defaultDate ?? defaultWeekStart
         let weekNumber = ScheduleEngine.weekNumber(
-            for: defaultWeekStart,
+            for: anchorDate,
             semesterStartKey: timetable.startDate
         )
         let firstWeek = weekOptions.first?.number ?? 1
@@ -574,8 +602,9 @@ struct BatchAddView: View {
             selectedWeeks = [firstWeek]
         }
 
-        if (1...7).contains(defaultWeekday) {
-            selectedWeekdays = [defaultWeekday]
+        let resolvedWeekday = defaultDate.map { ScheduleEngine.weekdayIndex(for: $0) } ?? defaultWeekday
+        if (1...7).contains(resolvedWeekday) {
+            selectedWeekdays = [resolvedWeekday]
         } else {
             selectedWeekdays = [1]
         }

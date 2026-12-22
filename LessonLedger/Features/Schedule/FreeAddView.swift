@@ -104,7 +104,7 @@ struct FreeAddView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     SheetTopBar(
                         title: "自由添加",
-                        subtitle: "已在课表上勾选 \(slots.count) 节，填一次归属、学生和每小时单价，就能按每节实际时长自动算出节价并一起生成。适合国庆长假、寒暑假连续上课。"
+                        subtitle: "已在课表上勾选 \(slots.count) 节。先在下面确认学生与每小时单价，再核对已勾选的课程；每节会按实际时长自动算出节价并一起生成。"
                     ) {
                         dismiss()
                     }
@@ -116,8 +116,8 @@ struct FreeAddView: View {
                             message: "请回到课表，在「自由添加」模式中点选空白格子。"
                         )
                     } else {
-                        slotsCard
                         lessonCard
+                        slotsCard
                         previewCard
                     }
                 }

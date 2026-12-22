@@ -122,8 +122,8 @@ struct RescheduleView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     SheetTopBar(
-                        title: "调课 / 补课",
-                        subtitle: "只把这一节换到新的日期和时间，原时间自动空出来，其他周的固定课不受影响。"
+                        title: "只调这一节时间",
+                        subtitle: "迟到推迟 20 分钟、临时换时间补课都行：只改这一节，其他周的固定课不受影响，原时间会自动空出来。"
                     ) {
                         dismiss()
                     }
@@ -180,7 +180,7 @@ struct RescheduleView: View {
                     .fill(Theme.paper)
             )
 
-            Text("调课后学生、机构、教室名和课时费都不变，只改日期与时间；课时费会按调课后的日期归属到对应的发薪周期。")
+            Text("只调这一节时，学生、机构、教室名和课时费都不变，其他周的固定课也不受影响；课时费会按调课后的日期归属到对应的发薪周期。")
                 .font(.caption)
                 .foregroundStyle(Theme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -217,6 +217,11 @@ struct RescheduleView: View {
                 .environment(\.locale, Locale(identifier: "zh_CN"))
             }
 
+            HStack(spacing: 8) {
+                quickShiftButton(title: "提前 20 分钟", delta: -20)
+                quickShiftButton(title: "推迟 20 分钟", delta: 20)
+            }
+
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 FieldLabel("结束时间（自动）")
                 Spacer()
@@ -229,7 +234,7 @@ struct RescheduleView: View {
                     .foregroundStyle(Theme.textSecondary)
             }
 
-            Text("结束时间默认保持原课时长（\(ScheduleEngine.durationText(startMinutes: session.startMinutes, endMinutes: session.endMinutes))），选好新的开始时间会自动计算。如需改时长或改价，请到「编辑课程详情」。")
+            Text("结束时间默认保持原课时长（\(ScheduleEngine.durationText(startMinutes: session.startMinutes, endMinutes: session.endMinutes))），选好新的开始时间会自动计算；也可以直接点「推迟 20 分钟 / 提前 20 分钟」。如需改时长或改价，请到「编辑课程详情」。")
                 .font(.caption)
                 .foregroundStyle(Theme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -326,6 +331,33 @@ struct RescheduleView: View {
         }
     }
 
+    private func quickShiftButton(title: String, delta: Int) -> some View {
+        Button {
+            shiftStart(by: delta)
+        } label: {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Theme.ink)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 9)
+                .background(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(Theme.paper)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .stroke(Theme.line, lineWidth: 1)
+                )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func shiftStart(by delta: Int) {
+        let latest = max(0, 23 * 60 + 59 - durationMinutes)
+        let target = max(0, min(latest, startMinutes + delta))
+        startTime = ScheduleEngine.dateForTime(minutes: target)
+    }
+
     private func infoRow(label: String, value: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text(label)
@@ -346,7 +378,7 @@ struct RescheduleView: View {
                 .fill(Theme.line)
                 .frame(height: 1)
             PrimaryActionButton(
-                title: hasChanged ? "确认调课到新时间" : "请选择新的日期或时间",
+                title: hasChanged ? "确认只改这一节时间" : "请选择新的日期或时间",
                 isEnabled: canSubmit,
                 action: submit
             )
