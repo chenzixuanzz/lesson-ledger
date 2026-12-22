@@ -30,6 +30,9 @@ struct ScheduleView: View {
     @State private var pendingCell: PendingCell?
     @State private var showBatchAdd = false
     @State private var editingSession: CourseSession?
+    @State private var actionSession: CourseSession?
+    @State private var showSessionActions = false
+    @State private var rescheduleSession: CourseSession?
     @State private var singleDraft: SingleSessionDraft?
     @State private var showSettings = false
     @State private var showBackup = false
@@ -154,6 +157,11 @@ struct ScheduleView: View {
                     addChoiceOverlay
                         .zIndex(20)
                 }
+
+                if showSessionActions, let actionSession {
+                    sessionActionOverlay(for: actionSession)
+                        .zIndex(21)
+                }
             }
             .background(Theme.paper.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
@@ -165,6 +173,7 @@ struct ScheduleView: View {
             .onChange(of: store.data.activeTimetableID) { _, _ in
                 anchorDate = initialDateForActiveTimetable()
                 cancelFreeSelection()
+                hideSessionActions(immediately: true)
             }
             .sheet(isPresented: $showBatchAdd, onDismiss: {
                 batchSeed = nil
@@ -183,6 +192,15 @@ struct ScheduleView: View {
             .sheet(item: $editingSession) { session in
                 SessionFormView(session: session)
                     .environmentObject(store)
+            }
+            .sheet(item: $rescheduleSession) { session in
+                RescheduleView(
+                    session: session,
+                    onMoved: { newDate in
+                        anchorDate = newDate
+                    }
+                )
+                .environmentObject(store)
             }
             .sheet(item: $singleDraft) { draft in
                 SessionFormView(initialDate: draft.date, initialPeriod: draft.period)
@@ -299,7 +317,11 @@ struct ScheduleView: View {
             },
             onTapSession: { session in
                 guard !isFreeSelecting else { return }
-                editingSession = session
+                hideAddChoice()
+                actionSession = session
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
+                    showSessionActions = true
+                }
             },
             onTapEmpty: { date, period in
                 if isFreeSelecting {
@@ -611,6 +633,59 @@ struct ScheduleView: View {
         }
     }
 
+    // MARK: - Existing session actions
+
+    private func sessionActionOverlay(for session: CourseSession) -> some View {
+        ZStack(alignment: .bottom) {
+            Color.black.opacity(0.30)
+                .ignoresSafeArea()
+                .onTapGesture {
+                    hideSessionActions()
+                }
+
+            SessionActionOverlay(
+                session: session,
+                institutionName: store.institution(for: session.institutionID)?.name ?? "未知机构",
+                onClose: { hideSessionActions() },
+                onReschedule: { chooseReschedule(session) },
+                onEdit: { chooseEdit(session) }
+            )
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
+        .transition(.opacity)
+        .animation(.spring(response: 0.32, dampingFraction: 0.88), value: showSessionActions)
+    }
+
+    private func hideSessionActions(immediately: Bool = false) {
+        if immediately {
+            showSessionActions = false
+            actionSession = nil
+            return
+        }
+        withAnimation(.easeOut(duration: 0.18)) {
+            showSessionActions = false
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) {
+            if !showSessionActions {
+                actionSession = nil
+            }
+        }
+    }
+
+    private func chooseReschedule(_ session: CourseSession) {
+        hideSessionActions()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
+            rescheduleSession = session
+        }
+    }
+
+    private func chooseEdit(_ session: CourseSession) {
+        hideSessionActions()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
+            editingSession = session
+        }
+    }
+
     private func chooseSingle() {
         let context = pendingCell
         let date = context?.date ?? anchorDate
@@ -799,6 +874,164 @@ private struct AddCourseMethodOverlay: View {
                 Image(systemName: "info.circle")
                     .font(.system(size: 11, weight: .semibold))
                 Text("点课表上的空白格会自动带上那一格的时间；从下方「添加课程」进入则用默认时间。")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .foregroundStyle(Theme.textSecondary)
+            .padding(.top, 1)
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 9)
+        .padding(.bottom, 28)
+        .background(Theme.surface)
+        .clipShape(
+            UnevenRoundedRectangle(
+                topLeadingRadius: 24,
+                bottomLeadingRadius: 0,
+                bottomTrailingRadius: 0,
+                topTrailingRadius: 24,
+                style: .continuous
+            )
+        )
+        .shadow(color: Theme.ink.opacity(0.18), radius: 24, x: 0, y: -8)
+        .ignoresSafeArea(edges: .bottom)
+    }
+
+    private func optionRow(
+        icon: String,
+        title: String,
+        badge: String,
+        subtitle: String,
+        highlighted: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 11) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(highlighted ? Theme.accent : Theme.surfaceMuted)
+                    Image(systemName: icon)
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(highlighted ? Color.white : Theme.ink)
+                }
+                .frame(width: 44, height: 44)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Text(title)
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(Theme.ink)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.78)
+                        Text(badge)
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundStyle(highlighted ? Color.white : Theme.textSecondary)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(highlighted ? Theme.ink : Theme.surfaceMuted))
+                    }
+                    Text(subtitle)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Theme.textSecondary)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Spacer(minLength: 0)
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(Theme.textSecondary.opacity(0.65))
+            }
+            .padding(11)
+            .background(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(highlighted ? Theme.accentWarmSurface : Theme.surface)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(highlighted ? Theme.accentWarmLine : Theme.line, lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Existing session actions sheet
+
+private struct SessionActionOverlay: View {
+    let session: CourseSession
+    let institutionName: String
+    let onClose: () -> Void
+    let onReschedule: () -> Void
+    let onEdit: () -> Void
+
+    private var dateTitle: String {
+        guard let date = ScheduleEngine.date(fromKey: session.date) else { return session.date }
+        return "\(ScheduleEngine.dayTitle(date)) \(ScheduleEngine.weekdayName(ScheduleEngine.weekdayIndex(for: date)))"
+    }
+
+    private var timeText: String {
+        "\(ScheduleEngine.timeText(minutes: session.startMinutes))–\(ScheduleEngine.timeText(minutes: session.endMinutes))"
+    }
+
+    private var roomText: String {
+        let trimmed = session.roomName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? institutionName : trimmed
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            Capsule()
+                .fill(Color(hex: "#DFE4DE"))
+                .frame(width: 36, height: 4)
+                .frame(maxWidth: .infinity)
+
+            HStack(alignment: .top, spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("这节课要怎么处理？")
+                        .font(.system(size: 20, weight: .bold, design: .rounded))
+                        .foregroundStyle(Theme.ink)
+                    Text("\(session.studentName) · \(dateTitle) \(timeText)")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Theme.textSecondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.72)
+                }
+                Spacer(minLength: 6)
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(Theme.ink)
+                        .frame(width: 30, height: 30)
+                        .background(Circle().fill(Theme.surfaceMuted))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("关闭")
+            }
+
+            optionRow(
+                icon: "arrow.left.arrow.right.circle.fill",
+                title: "调课 / 补课",
+                badge: "换时间",
+                subtitle: "学生这周临时有事？把这一节换到别的日期或时间补上；原时间会自动空出来，其他周的固定课不受影响。",
+                highlighted: true,
+                action: onReschedule
+            )
+
+            optionRow(
+                icon: "slider.horizontal.3",
+                title: "编辑课程详情",
+                badge: "改信息",
+                subtitle: "修改学生、机构、教室名、单价，或删除这一节 / 整批删除。",
+                highlighted: false,
+                action: onEdit
+            )
+
+            HStack(spacing: 6) {
+                Image(systemName: "info.circle")
+                    .font(.system(size: 11, weight: .semibold))
+                Text("\(institutionName) · \(roomText) · 调课只影响这一节，不会改动同批次其他周的课。")
                     .font(.system(size: 10.5, weight: .medium))
                     .fixedSize(horizontal: false, vertical: true)
             }
