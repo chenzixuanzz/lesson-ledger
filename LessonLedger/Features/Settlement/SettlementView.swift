@@ -36,12 +36,12 @@ struct SettlementView: View {
                     VStack(alignment: .leading, spacing: 16) {
                         monthNavigator
 
-                        if store.data.institutions.isEmpty {
+                        if settlement.items.isEmpty {
                             EmptyStateView(
                                 icon: "building.2",
-                                title: "还没有可结算的机构",
-                                message: "先添加机构、学生与各自的课时单价，再排入课程，这里就会按 1 号或 15 号自动汇总课时费。",
-                                buttonTitle: "去添加机构",
+                                title: "还没有可结算的机构或学生",
+                                message: "先添加学生（可挂靠机构，也可以作为独立学生由家长直接结算），填好每小时单价并排入课程，这里会按每节实际时长折算节价，再按 1 号或 15 号自动汇总课时费。",
+                                buttonTitle: "去添加学生",
                                 action: onOpenInstitutions
                             )
                         } else {
@@ -54,7 +54,7 @@ struct SettlementView: View {
                                 }
                             }
 
-                            Text("金额按排课记录自动计算。点击机构卡片里的「核对明细」，可以查看每位学生的节数、单价和实际上课日期。")
+                            Text("金额按排课记录自动计算。点击结算卡片里的「核对明细」，可以查看每位学生的节数、每小时单价、每节金额和实际上课日期。")
                                 .font(.caption)
                                 .foregroundStyle(Theme.textSecondary)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -161,9 +161,13 @@ struct SettlementView: View {
                 .minimumScaleFactor(0.48)
 
             HStack(spacing: 8) {
-                heroChip("\(settlement.items.count) 家机构")
+                if settlement.institutionCount > 0 {
+                    heroChip("\(settlement.institutionCount) 家机构")
+                }
+                if settlement.independentCount > 0 {
+                    heroChip("\(settlement.independentCount) 位独立学生")
+                }
                 heroChip("\(settlement.totalLessons) 节课")
-                heroChip("按学生单价")
             }
         }
         .padding(20)
@@ -191,7 +195,7 @@ struct SettlementView: View {
                 .foregroundStyle(Theme.accent)
                 .padding(.top, 1)
 
-            Text("1号发薪：统计上月1日到月末；15号发薪：统计上月15日到本月14日。只计算该机构、该结算区间内的课程，并按每位学生自己的课时单价结算。")
+            Text("1号发薪：统计上月1日到月末；15号发薪：统计上月15日到本月14日。每位学生填写「每小时多少钱」，每节课按「每小时单价 × 本节实际时长」计算节价：1 小时、1.5 小时、2 小时的课会自动算出不同的节价；单节改价则按改后的固定金额计算。挂靠机构的学生归到对应机构统一结算；不挂靠机构的独立学生按本人姓名单独结算（默认每月1号，可在学生资料里改成15号）。")
                 .font(.caption)
                 .foregroundStyle(Theme.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)

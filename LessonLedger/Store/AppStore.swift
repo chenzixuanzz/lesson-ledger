@@ -130,16 +130,18 @@ final class AppStore: ObservableObject {
 
         var groups: [LegacyGroupKey: [Int]] = [:]
         for (index, session) in next.sessions.enumerated() where session.studentID == nil {
+            guard let institutionID = session.institutionID else { continue }
             let trimmed = session.studentName.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { continue }
-            let key = LegacyGroupKey(institutionID: session.institutionID, nameKey: trimmed.lowercased())
+            let key = LegacyGroupKey(institutionID: institutionID, nameKey: trimmed.lowercased())
             groups[key, default: []].append(index)
         }
 
         var studentIndexByKey: [LegacyGroupKey: Int] = [:]
         for (index, student) in students.enumerated() {
+            guard let institutionID = student.institutionID else { continue }
             let trimmed = student.name.trimmingCharacters(in: .whitespacesAndNewlines)
-            let key = LegacyGroupKey(institutionID: student.institutionID, nameKey: trimmed.lowercased())
+            let key = LegacyGroupKey(institutionID: institutionID, nameKey: trimmed.lowercased())
             if studentIndexByKey[key] == nil {
                 studentIndexByKey[key] = index
             }
@@ -214,13 +216,69 @@ final class AppStore: ObservableObject {
 
         let validInstitutionIDs = Set(next.institutions.map { $0.id })
         let beforeCount = students.count
-        students.removeAll { !validInstitutionIDs.contains($0.institutionID) }
+        students.removeAll { student in
+            guard let institutionID = student.institutionID else { return false }
+            return !validInstitutionIDs.contains(institutionID)
+        }
         if students.count != beforeCount {
             changed = true
         }
 
         next.students = students
+        if next.pricingVersion < AppData.currentPricingVersion {
+            if migratePricingToHourly(&next) {
+                changed = true
+            }
+        }
         return (next, changed)
+    }
+
+    /// 计费口径从旧版「元 / 节」迁移为「元 / 小时」：
+    /// 按该学生（或机构）历史课程里最常见的课时长，把原节价折算成每小时单价，
+    /// 这样历史课程按新口径重新算出的每节金额与原来保持基本一致（不凭空翻倍）。
+    private static func migratePricingToHourly(_ data: inout AppData) -> Bool {
+        guard data.pricingVersion < 2 else { return false }
+        let sessions = data.sessions
+
+        for index in data.students.indices {
+            let studentID = data.students[index].id
+            let durations = sessions
+                .filter { $0.studentID == studentID }
+                .map { $0.endMinutes - $0.startMinutes }
+            guard let typical = typicalDuration(durations), typical != 60 else { continue }
+            let oldPrice = data.students[index].pricePerLesson
+            data.students[index].pricePerLesson = ScheduleEngine.roundedMoney(
+                oldPrice * Decimal(60) / Decimal(typical)
+            )
+        }
+
+        for index in data.institutions.indices {
+            let institutionID = data.institutions[index].id
+            let durations = sessions
+                .filter { $0.institutionID == institutionID }
+                .map { $0.endMinutes - $0.startMinutes }
+            guard let typical = typicalDuration(durations), typical != 60 else { continue }
+            let oldPrice = data.institutions[index].pricePerLesson
+            data.institutions[index].pricePerLesson = ScheduleEngine.roundedMoney(
+                oldPrice * Decimal(60) / Decimal(typical)
+            )
+        }
+
+        data.pricingVersion = 2
+        return true
+    }
+
+    private static func typicalDuration(_ durations: [Int]) -> Int? {
+        let valid = durations.filter { $0 > 0 }
+        guard !valid.isEmpty else { return nil }
+        var counts: [Int: Int] = [:]
+        for duration in valid {
+            counts[duration, default: 0] += 1
+        }
+        return counts.sorted { lhs, rhs in
+            if lhs.value != rhs.value { return lhs.value > rhs.value }
+            return lhs.key < rhs.key
+        }.first?.key
     }
 
     // MARK: - Backups
@@ -550,18 +608,52 @@ final class AppStore: ObservableObject {
             .sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
     }
 
+    /// 按归属取学生：传 nil 表示不挂靠机构的独立学生（家长直接结算）。
+    func students(forAffiliation institutionID: UUID?) -> [Student] {
+        guard let institutionID else { return independentStudents }
+        return students(for: institutionID)
+    }
+
+    var independentStudents: [Student] {
+        data.students
+            .filter { $0.institutionID == nil }
+            .sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
+    }
+
+    var allStudents: [Student] {
+        data.students.sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
+    }
+
+    func sessionCount(forStudent studentID: UUID) -> Int {
+        data.sessions.filter { $0.studentID == studentID }.count
+    }
+
     func studentCount(for institutionID: UUID) -> Int {
         data.students.filter { $0.institutionID == institutionID }.count
     }
 
+    /// 这节课适用的每小时单价：优先学生自己的单价，其次机构兜底价。
+    func hourlyRate(for session: CourseSession) -> Decimal {
+        if let student = student(for: session.studentID) {
+            return student.pricePerLesson
+        }
+        if let institutionID = session.institutionID,
+           let institution = institution(for: institutionID) {
+            return institution.pricePerLesson
+        }
+        return .zero
+    }
+
+    /// 这一节课最终显示 / 结算的金额：单节改价优先，否则按每小时单价 × 本节实际时长计算。
     func price(for session: CourseSession) -> Decimal {
         if let customPrice = session.customPrice {
             return customPrice
         }
-        if let student = student(for: session.studentID) {
-            return student.pricePerLesson
-        }
-        return institution(for: session.institutionID)?.pricePerLesson ?? .zero
+        return ScheduleEngine.sessionPrice(
+            hourlyRate: hourlyRate(for: session),
+            startMinutes: session.startMinutes,
+            endMinutes: session.endMinutes
+        )
     }
 
     func colorIndex(for institutionID: UUID) -> Int {
@@ -625,15 +717,20 @@ final class AppStore: ObservableObject {
 
         let deletedSet = Set(deletedStudentIDs)
         if !deletedSet.isEmpty {
-            let deletedPrices = Dictionary(
+            let deletedStudents = Dictionary(
                 uniqueKeysWithValues: next.students
                     .filter { deletedSet.contains($0.id) }
-                    .map { ($0.id, $0.pricePerLesson) }
+                    .map { ($0.id, $0) }
             )
             for index in next.sessions.indices {
-                guard let sid = next.sessions[index].studentID, deletedSet.contains(sid) else { continue }
-                if let price = deletedPrices[sid] {
-                    next.sessions[index].customPrice = price
+                guard let sid = next.sessions[index].studentID,
+                      let student = deletedStudents[sid] else { continue }
+                if next.sessions[index].customPrice == nil {
+                    next.sessions[index].customPrice = ScheduleEngine.sessionPrice(
+                        hourlyRate: student.pricePerLesson,
+                        startMinutes: next.sessions[index].startMinutes,
+                        endMinutes: next.sessions[index].endMinutes
+                    )
                 }
                 next.sessions[index].studentID = nil
             }
@@ -655,32 +752,36 @@ final class AppStore: ObservableObject {
 
     func saveStudent(_ student: Student) {
         var next = data
-        if let index = next.students.firstIndex(where: { $0.id == student.id }) {
-            next.students[index] = student
+        let normalized = normalizedStudent(student)
+        if let index = next.students.firstIndex(where: { $0.id == normalized.id }) {
+            next.students[index] = normalized
         } else {
-            next.students.append(student)
+            next.students.append(normalized)
         }
-        for sessionIndex in next.sessions.indices where next.sessions[sessionIndex].studentID == student.id {
-            next.sessions[sessionIndex].studentName = student.name
+        for sessionIndex in next.sessions.indices where next.sessions[sessionIndex].studentID == normalized.id {
+            next.sessions[sessionIndex].studentName = normalized.name
+            next.sessions[sessionIndex].institutionID = normalized.institutionID
         }
         commit(next)
     }
 
     func saveStudentAndSession(_ student: Student, session: CourseSession) {
         var next = data
-        if let index = next.students.firstIndex(where: { $0.id == student.id }) {
-            next.students[index] = student
+        let normalized = normalizedStudent(student)
+        if let index = next.students.firstIndex(where: { $0.id == normalized.id }) {
+            next.students[index] = normalized
         } else {
-            next.students.append(student)
+            next.students.append(normalized)
         }
-        for sessionIndex in next.sessions.indices where next.sessions[sessionIndex].studentID == student.id {
-            next.sessions[sessionIndex].studentName = student.name
+        for sessionIndex in next.sessions.indices where next.sessions[sessionIndex].studentID == normalized.id {
+            next.sessions[sessionIndex].studentName = normalized.name
+            next.sessions[sessionIndex].institutionID = normalized.institutionID
         }
-        let normalized = normalizedSession(session, using: next)
-        if let index = next.sessions.firstIndex(where: { $0.id == normalized.id }) {
-            next.sessions[index] = normalized
+        let prepared = normalizedSession(session, using: next)
+        if let index = next.sessions.firstIndex(where: { $0.id == prepared.id }) {
+            next.sessions[index] = prepared
         } else {
-            next.sessions.append(normalized)
+            next.sessions.append(prepared)
         }
         commit(next)
     }
@@ -688,17 +789,46 @@ final class AppStore: ObservableObject {
     func saveStudentAndAddSessions(_ student: Student, sessions: [CourseSession]) {
         guard !sessions.isEmpty else { return }
         var next = data
-        if let index = next.students.firstIndex(where: { $0.id == student.id }) {
-            next.students[index] = student
+        let normalized = normalizedStudent(student)
+        if let index = next.students.firstIndex(where: { $0.id == normalized.id }) {
+            next.students[index] = normalized
         } else {
-            next.students.append(student)
+            next.students.append(normalized)
         }
-        for sessionIndex in next.sessions.indices where next.sessions[sessionIndex].studentID == student.id {
-            next.sessions[sessionIndex].studentName = student.name
+        for sessionIndex in next.sessions.indices where next.sessions[sessionIndex].studentID == normalized.id {
+            next.sessions[sessionIndex].studentName = normalized.name
+            next.sessions[sessionIndex].institutionID = normalized.institutionID
         }
         let prepared = sessions.map { normalizedSession($0, using: next) }
         next.sessions.append(contentsOf: prepared)
         commit(next)
+    }
+
+    func deleteStudent(_ id: UUID) {
+        var next = data
+        let student = next.students.first(where: { $0.id == id })
+        for index in next.sessions.indices where next.sessions[index].studentID == id {
+            if next.sessions[index].customPrice == nil, let student {
+                next.sessions[index].customPrice = ScheduleEngine.sessionPrice(
+                    hourlyRate: student.pricePerLesson,
+                    startMinutes: next.sessions[index].startMinutes,
+                    endMinutes: next.sessions[index].endMinutes
+                )
+            }
+            next.sessions[index].studentID = nil
+        }
+        next.students.removeAll { $0.id == id }
+        commit(next)
+    }
+
+    private func normalizedStudent(_ student: Student) -> Student {
+        var result = student
+        if result.institutionID == nil {
+            result.privatePayday = result.privatePayday ?? .first
+        } else {
+            result.privatePayday = nil
+        }
+        return result
     }
 
     func deleteInstitution(_ id: UUID) {

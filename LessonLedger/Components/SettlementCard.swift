@@ -49,9 +49,13 @@ struct SettlementCard: View {
                 Text(item.institution.name)
                     .font(.headline)
                     .foregroundStyle(Theme.textPrimary)
-                Text("\(ScheduleEngine.dayTitle(item.settlementDate))发薪")
+                Text(item.isIndependent
+                     ? "\(ScheduleEngine.dayTitle(item.settlementDate))发薪 · 独立学生（家长直接结算）"
+                     : "\(ScheduleEngine.dayTitle(item.settlementDate))发薪")
                     .font(.caption)
                     .foregroundStyle(Theme.textSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.72)
             }
 
             Spacer(minLength: 8)
@@ -135,6 +139,13 @@ struct SettlementCard: View {
         }
     }
 
+    private func detailBreakdown(_ line: SettlementLine) -> String {
+        if line.isCustomPrice {
+            return "\(line.count) 节 · 每节 \(ScheduleEngine.currency(line.perSessionAmount))（本节单独改价）"
+        }
+        return "\(line.count) 节 · 每节 \(ScheduleEngine.currency(line.perSessionAmount))（\(ScheduleEngine.currency(line.hourlyRate))/小时 × \(line.durationText)）"
+    }
+
     private func detailRow(_ line: SettlementLine) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -149,9 +160,10 @@ struct SettlementCard: View {
                     .foregroundStyle(Theme.textPrimary)
             }
 
-            Text("\(line.count) 节 × \(ScheduleEngine.currency(line.unitPrice))")
+            Text(detailBreakdown(line))
                 .font(.caption)
                 .foregroundStyle(Theme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
 
             Text(line.datesText)
                 .font(.caption2)

@@ -164,7 +164,7 @@ struct WeekTimetableGrid: View {
             Theme.surface
 
             if let session = matches.first {
-                let institution = institutionMap[session.institutionID]
+                let institution = session.institutionID.flatMap { institutionMap[$0] }
                 SessionTile(
                     session: session,
                     roomName: roomText(session: session, institution: institution),
@@ -220,7 +220,7 @@ struct WeekTimetableGrid: View {
         let raw = session.roomName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if !raw.isEmpty { return raw }
         let instName = institution?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return instName.isEmpty ? "未填教室" : instName
+        return instName.isEmpty ? "私教" : instName
     }
 }
 

@@ -46,6 +46,7 @@ struct FreeAddView: View {
     @State private var studentName: String = ""
     @State private var studentGrade: String = ""
     @State private var studentPriceText: String = ""
+    @State private var privatePayday: Payday = .first
     @State private var didPrepare = false
     @State private var showError = false
     @State private var errorMessage = ""
@@ -82,18 +83,17 @@ struct FreeAddView: View {
         return store.institution(for: institutionID)
     }
 
-    private var institutionStudents: [Student] {
-        guard let institutionID else { return [] }
-        return store.students(for: institutionID)
-    }
-
     private var selectedStudent: Student? {
         guard let studentID else { return nil }
-        return institutionStudents.first { $0.id == studentID }
+        return store.student(for: studentID)
+    }
+
+    private var affiliationName: String {
+        selectedInstitution?.name ?? "独立学生"
     }
 
     private var canSubmit: Bool {
-        !slots.isEmpty && institutionID != nil
+        !slots.isEmpty
     }
 
     var body: some View {
@@ -104,7 +104,7 @@ struct FreeAddView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     SheetTopBar(
                         title: "自由添加",
-                        subtitle: "已在课表上勾选 \(slots.count) 节，填一次机构、学生和价格，就能一起生成。适合国庆长假、寒暑假连续上课。"
+                        subtitle: "已在课表上勾选 \(slots.count) 节，填一次归属、学生和每小时单价，就能按每节实际时长自动算出节价并一起生成。适合国庆长假、寒暑假连续上课。"
                     ) {
                         dismiss()
                     }
@@ -200,44 +200,7 @@ struct FreeAddView: View {
     // MARK: - Institution, student, price
 
     private var lessonCard: some View {
-        FormCard("机构、学生与课时费") {
-            HStack {
-                Text("机构")
-                    .font(.subheadline)
-                    .foregroundStyle(Theme.textPrimary)
-                Spacer()
-                Picker("机构", selection: Binding<UUID?>(
-                    get: { institutionID },
-                    set: { newID in selectInstitution(newID) }
-                )) {
-                    ForEach(store.data.institutions) { institution in
-                        Text(institution.name).tag(Optional(institution.id))
-                    }
-                }
-                .pickerStyle(.menu)
-                .labelsHidden()
-                .tint(Theme.textPrimary)
-            }
-
-            if let institution = selectedInstitution {
-                Text("\(institution.payday.title)发薪 · 已有 \(institutionStudents.count) 位学生")
-                    .font(.caption)
-                    .foregroundStyle(Theme.textSecondary)
-            }
-
-            VStack(alignment: .leading, spacing: 7) {
-                FieldLabel("教室名（可选）")
-                TextField("如：A302、顺义校区", text: $roomName)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .inputSurface()
-                    .focused($focusedField, equals: .roomName)
-                Text("会显示在课表格子的第二行；不填时自动显示机构名。")
-                    .font(.caption)
-                    .foregroundStyle(Theme.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
+        FormCard("学生与课时费") {
             HStack {
                 Text("学生")
                     .font(.subheadline)
@@ -247,7 +210,7 @@ struct FreeAddView: View {
                     get: { studentID },
                     set: { newID in selectStudent(newID) }
                 )) {
-                    ForEach(institutionStudents) { student in
+                    ForEach(store.allStudents) { student in
                         Text(studentOptionTitle(student)).tag(Optional(student.id))
                     }
                     Text("＋ 新增学生").tag(Optional<UUID>.none)
@@ -257,11 +220,16 @@ struct FreeAddView: View {
                 .tint(Theme.textPrimary)
             }
 
-            if selectedStudent != nil {
+            if let selectedStudent {
+                Text(affiliationSummary(for: selectedStudent))
+                    .font(.caption)
+                    .foregroundStyle(Theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
                 VStack(alignment: .leading, spacing: 7) {
-                    FieldLabel("该学生单价")
+                    FieldLabel("每小时单价")
                     priceInput
-                    Text("修改后会同步更新这位学生的每节课单价；这次勾选的课程都按该单价结算。")
+                    Text("修改后会同步更新这位学生的每小时单价；这次勾选的课程会逐节按实际时长折算成每节费用。要更换归属机构，请到「学生与机构」页编辑这位学生。")
                         .font(.caption)
                         .foregroundStyle(Theme.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -286,15 +254,75 @@ struct FreeAddView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 7) {
-                    FieldLabel("该学生单价")
+                    FieldLabel("每小时单价")
                     priceInput
+                }
+
+                VStack(alignment: .leading, spacing: 7) {
+                    FieldLabel("挂靠机构（可选）")
+                    HStack {
+                        Text("归属")
+                            .font(.subheadline)
+                            .foregroundStyle(Theme.textPrimary)
+                        Spacer()
+                        Picker("归属机构", selection: Binding<UUID?>(
+                            get: { institutionID },
+                            set: { newID in selectAffiliation(newID) }
+                        )) {
+                            Text("独立学生（不挂靠机构）").tag(Optional<UUID>.none)
+                            ForEach(store.data.institutions) { institution in
+                                Text(institution.name).tag(Optional(institution.id))
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .labelsHidden()
+                        .tint(Theme.textPrimary)
+                    }
+                    .inputSurface()
+
                     if let institution = selectedInstitution {
-                        Text("保存后会自动归到「\(institution.name)」名下，并记为该学生的每节课单价。")
+                        Text("保存后归到「\(institution.name)」名下，跟随机构的\(institution.payday.title)发薪日统一结算。")
+                            .font(.caption)
+                            .foregroundStyle(Theme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        HStack {
+                            Text("独立学生结算日")
+                                .font(.subheadline)
+                                .foregroundStyle(Theme.textPrimary)
+                            Spacer()
+                            Picker("独立学生结算日", selection: $privatePayday) {
+                                ForEach(Payday.allCases) { option in
+                                    Text(option.title).tag(option)
+                                }
+                            }
+                            .pickerStyle(.menu)
+                            .labelsHidden()
+                            .tint(Theme.textPrimary)
+                        }
+                        .inputSurface()
+
+                        Text("不挂靠机构：由家长直接结算，结算页会直接以「\(studentName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "学生姓名" : studentName)」单独列一张卡片，按所选发薪日自动汇总。")
                             .font(.caption)
                             .foregroundStyle(Theme.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
+            }
+
+            VStack(alignment: .leading, spacing: 7) {
+                FieldLabel("教室名（可选）")
+                TextField(selectedInstitution == nil ? "如：上门 / 学生家" : "如：A302、顺义校区", text: $roomName)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .inputSurface()
+                    .focused($focusedField, equals: .roomName)
+                Text(selectedInstitution == nil
+                     ? "会显示在课表格子的第二行；独立学生不填时默认显示「私教」。"
+                     : "会显示在课表格子的第二行；不填时自动显示机构名。")
+                    .font(.caption)
+                    .foregroundStyle(Theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -304,18 +332,27 @@ struct FreeAddView: View {
             Text("¥")
                 .font(.headline)
                 .foregroundStyle(Theme.textSecondary)
-            TextField("如：220", text: $studentPriceText)
+            TextField("如：200", text: $studentPriceText)
                 .keyboardType(.decimalPad)
                 .focused($focusedField, equals: .studentPrice)
-            Text("/ 节")
+            Text("/ 小时")
                 .font(.subheadline)
                 .foregroundStyle(Theme.textSecondary)
         }
         .inputSurface()
     }
 
+    private func affiliationSummary(for student: Student) -> String {
+        if let institutionID = student.institutionID,
+           let institution = store.institution(for: institutionID) {
+            return "挂靠「\(institution.name)」 · \(institution.payday.title)发薪 · 机构统一结算"
+        }
+        return "独立学生（不挂靠机构） · 家长直接结算 · \(student.effectivePayday.title)发薪"
+    }
+
     private func studentOptionTitle(_ student: Student) -> String {
-        "\(student.displayName) · \(ScheduleEngine.currency(student.pricePerLesson)) / 节"
+        let scope = student.institutionID.flatMap { store.institution(for: $0)?.name } ?? "独立"
+        return "\(student.displayName) · \(ScheduleEngine.currency(student.pricePerLesson))/小时 · \(scope)"
     }
 
     // MARK: - Preview
@@ -335,15 +372,13 @@ struct FreeAddView: View {
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(Theme.onInkMuted)
                 Spacer(minLength: 8)
-                if let institution = selectedInstitution {
-                    Text(institution.name)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(Capsule().fill(Color.white.opacity(0.12)))
-                }
+                Text(selectedInstitution?.name ?? "独立学生")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Capsule().fill(Color.white.opacity(0.12)))
             }
 
             Text(previewSubtitle)
@@ -394,9 +429,15 @@ struct FreeAddView: View {
     private var estimateText: String? {
         guard !sortedSlots.isEmpty else { return nil }
         let trimmed = studentPriceText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let unitPrice = ScheduleEngine.parsePrice(trimmed), unitPrice > 0 else { return nil }
-        let total = unitPrice * Decimal(sortedSlots.count)
-        return "按 \(ScheduleEngine.currency(unitPrice)) / 节 × \(sortedSlots.count) 节 = \(ScheduleEngine.currency(total))"
+        guard let hourlyRate = ScheduleEngine.parsePrice(trimmed), hourlyRate > 0 else { return nil }
+        let total = sortedSlots.reduce(Decimal.zero) { partial, slot in
+            partial + ScheduleEngine.sessionPrice(
+                hourlyRate: hourlyRate,
+                startMinutes: slot.startMinutes,
+                endMinutes: slot.endMinutes
+            )
+        }
+        return "\(ScheduleEngine.currency(hourlyRate))/小时 · 逐节按实际时长折算 · 共 \(sortedSlots.count) 节 = \(ScheduleEngine.currency(total))"
     }
 
     // MARK: - Actions
@@ -404,46 +445,38 @@ struct FreeAddView: View {
     private func prepareIfNeeded() {
         guard !didPrepare else { return }
         didPrepare = true
-        if let firstInstitution = store.data.institutions.first?.id {
-            selectInstitution(firstInstitution)
+        if let firstStudent = store.allStudents.first {
+            applyStudent(firstStudent)
         }
     }
 
-    private func selectInstitution(_ newID: UUID?) {
-        guard newID != institutionID else { return }
+    private func selectAffiliation(_ newID: UUID?) {
         institutionID = newID
-        guard let newID else {
-            studentID = nil
-            return
-        }
-        let students = store.students(for: newID)
-        if let first = students.first {
-            applyStudent(first)
-        } else {
-            studentID = nil
-            studentName = ""
-            studentGrade = ""
-            studentPriceText = ""
-        }
     }
 
     private func selectStudent(_ newID: UUID?) {
         guard newID != studentID else { return }
         studentID = newID
-        if let newID, let student = institutionStudents.first(where: { $0.id == newID }) {
+        if let newID, let student = store.student(for: newID) {
             applyStudent(student)
         } else {
             studentName = ""
             studentGrade = ""
             studentPriceText = ""
+            institutionID = nil
+            privatePayday = .first
         }
     }
 
     private func applyStudent(_ student: Student) {
         studentID = student.id
+        institutionID = student.institutionID
         studentName = student.name
         studentGrade = student.grade ?? ""
         studentPriceText = ScheduleEngine.plainString(student.pricePerLesson)
+        if student.institutionID == nil {
+            privatePayday = student.effectivePayday
+        }
     }
 
     private func fail(_ message: String) {
@@ -457,14 +490,10 @@ struct FreeAddView: View {
             fail("还没有勾选课程，请回到课表点选空白格子。")
             return
         }
-        guard let institutionID, let institution = store.institution(for: institutionID) else {
-            fail("请先添加并选择机构。")
-            return
-        }
 
         let trimmedPrice = studentPriceText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let unitPrice = ScheduleEngine.parsePrice(trimmedPrice), unitPrice > 0 else {
-            fail("该学生的每节课单价需要是大于 0 的数字。")
+            fail("该学生的每小时单价需要是大于 0 的数字。")
             return
         }
 
@@ -480,18 +509,20 @@ struct FreeAddView: View {
                 return
             }
             let normalized = name.lowercased()
-            if institutionStudents.contains(where: {
+            let peers = store.students(forAffiliation: institutionID)
+            if peers.contains(where: {
                 $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == normalized
             }) {
-                fail("「\(institution.name)」下已经有学生「\(name)」，请直接在上方选择；要改价，选中后修改单价即可。")
+                fail("\(affiliationName)里已经有学生「\(name)」，请直接在上方选择；要改价，选中后修改单价即可。")
                 return
             }
             let grade = studentGrade.trimmingCharacters(in: .whitespacesAndNewlines)
             studentToSave = Student(
-                institutionID: institution.id,
+                institutionID: institutionID,
                 name: name,
                 grade: grade.isEmpty ? nil : grade,
-                pricePerLesson: unitPrice
+                pricePerLesson: unitPrice,
+                privatePayday: institutionID == nil ? privatePayday : nil
             )
         }
 
@@ -519,7 +550,7 @@ struct FreeAddView: View {
                 periodID: slot.periodID,
                 startMinutes: slot.startMinutes,
                 endMinutes: slot.endMinutes,
-                institutionID: institution.id,
+                institutionID: studentToSave.institutionID,
                 studentName: studentToSave.name,
                 roomName: sessionRoom,
                 customPrice: nil,

@@ -152,7 +152,7 @@ struct MoreView: View {
             menuRow(
                 icon: "house",
                 title: "机构与学生",
-                subtitle: "学生单价、发薪日、机构信息"
+                subtitle: "学生时薪、发薪日、机构信息"
             ) {
                 onOpenInstitutions()
             }

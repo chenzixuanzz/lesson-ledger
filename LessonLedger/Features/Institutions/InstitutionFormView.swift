@@ -74,7 +74,7 @@ struct InstitutionFormView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     SheetTopBar(
                         title: institution == nil ? "新增机构" : "编辑机构",
-                        subtitle: "设置发薪日，并为机构里的每位学生分别设置课时单价"
+                        subtitle: "设置发薪日，并为机构里的每位学生分别设置每小时单价"
                     ) {
                         dismiss()
                     }
@@ -195,7 +195,7 @@ struct InstitutionFormView: View {
     @ViewBuilder
     private var studentSection: some View {
         if studentDrafts.isEmpty {
-            Text("还没有学生。点击下方「添加学生」，填写学生姓名和该学生的每节课单价。")
+            Text("还没有学生。点击下方「添加学生」，填写学生姓名和该学生的每小时单价。")
                 .font(.caption)
                 .foregroundStyle(Theme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -225,7 +225,7 @@ struct InstitutionFormView: View {
         }
         .buttonStyle(.plain)
 
-        Text("同一个机构可以有多位学生，每位学生有自己的每节课单价。结算时会按各自单价分别计算。")
+        Text("同一个机构可以有多位学生，每位学生有自己的每小时单价；每节课按实际时长自动折算节价，结算时分别计算。")
             .font(.caption)
             .foregroundStyle(Theme.textSecondary)
             .fixedSize(horizontal: false, vertical: true)
@@ -268,15 +268,15 @@ struct InstitutionFormView: View {
                     Text("¥")
                         .font(.subheadline)
                         .foregroundStyle(Theme.textSecondary)
-                    TextField("单价", text: draft.priceText)
+                    TextField("时薪", text: draft.priceText)
                         .keyboardType(.decimalPad)
                         .focused($focusedField, equals: .studentPrice(id))
-                    Text("/ 节")
+                    Text("/ 小时")
                         .font(.caption)
                         .foregroundStyle(Theme.textSecondary)
                 }
                 .inputSurface()
-                .frame(width: 144)
+                .frame(width: 164)
             }
         }
     }
@@ -365,7 +365,7 @@ struct InstitutionFormView: View {
                 return
             }
             guard let price = ScheduleEngine.parsePrice(draft.priceText), price > 0 else {
-                fail("请填写「\(studentName)」的每节课单价（大于 0 的数字）。")
+                fail("请填写「\(studentName)」的每小时单价（大于 0 的数字）。")
                 return
             }
             let normalized = studentName.lowercased()

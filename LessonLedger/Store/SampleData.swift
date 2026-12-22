@@ -36,26 +36,27 @@ enum SampleData {
         ]
 
         let institutions = [
-            Institution(name: "启航教育", payday: .first, pricePerLesson: 220, colorIndex: 0),
-            Institution(name: "明德书院", payday: .fifteenth, pricePerLesson: 180, colorIndex: 1),
-            Institution(name: "青藤学习中心", payday: .fifteenth, pricePerLesson: 260, colorIndex: 2)
+            // 示例课程都是 2 小时一节，这里按每小时单价填写（110 × 2 = 220 元/节）。
+            Institution(name: "启航教育", payday: .first, pricePerLesson: 110, colorIndex: 0),
+            Institution(name: "明德书院", payday: .fifteenth, pricePerLesson: 90, colorIndex: 1),
+            Institution(name: "青藤学习中心", payday: .fifteenth, pricePerLesson: 130, colorIndex: 2)
         ]
 
         let studentSeeds: [StudentSeed] = [
-            StudentSeed(institutionIndex: 0, name: "陈一诺", grade: "初二", price: 220),
-            StudentSeed(institutionIndex: 0, name: "赵星野", grade: "初三", price: 240),
-            StudentSeed(institutionIndex: 0, name: "沈嘉木", grade: "初一", price: 200),
-            StudentSeed(institutionIndex: 0, name: "陆知远", grade: "初三", price: 260),
-            StudentSeed(institutionIndex: 0, name: "宋予墨", grade: "初二", price: 230),
-            StudentSeed(institutionIndex: 1, name: "林浩宇", grade: "初二", price: 180),
-            StudentSeed(institutionIndex: 1, name: "苏念", grade: "初三", price: 200),
-            StudentSeed(institutionIndex: 1, name: "白景行", grade: "初一", price: 190),
-            StudentSeed(institutionIndex: 1, name: "温书瑶", grade: "初三", price: 210),
-            StudentSeed(institutionIndex: 1, name: "一对二（小班）", grade: nil, price: 240),
-            StudentSeed(institutionIndex: 2, name: "周予安", grade: "初三", price: 260),
-            StudentSeed(institutionIndex: 2, name: "许知夏", grade: "初二", price: 280),
-            StudentSeed(institutionIndex: 2, name: "顾清和", grade: "初三", price: 250),
-            StudentSeed(institutionIndex: 2, name: "江晚晴", grade: "初一", price: 270)
+            StudentSeed(institutionIndex: 0, name: "陈一诺", grade: "初二", price: 110),
+            StudentSeed(institutionIndex: 0, name: "赵星野", grade: "初三", price: 120),
+            StudentSeed(institutionIndex: 0, name: "沈嘉木", grade: "初一", price: 100),
+            StudentSeed(institutionIndex: 0, name: "陆知远", grade: "初三", price: 130),
+            StudentSeed(institutionIndex: 0, name: "宋予墨", grade: "初二", price: 115),
+            StudentSeed(institutionIndex: 1, name: "林浩宇", grade: "初二", price: 90),
+            StudentSeed(institutionIndex: 1, name: "苏念", grade: "初三", price: 100),
+            StudentSeed(institutionIndex: 1, name: "白景行", grade: "初一", price: 95),
+            StudentSeed(institutionIndex: 1, name: "温书瑶", grade: "初三", price: 105),
+            StudentSeed(institutionIndex: 1, name: "一对二（小班）", grade: nil, price: 120),
+            StudentSeed(institutionIndex: 2, name: "周予安", grade: "初三", price: 130),
+            StudentSeed(institutionIndex: 2, name: "许知夏", grade: "初二", price: 140),
+            StudentSeed(institutionIndex: 2, name: "顾清和", grade: "初三", price: 125),
+            StudentSeed(institutionIndex: 2, name: "江晚晴", grade: "初一", price: 135)
         ]
 
         let students = studentSeeds.map { seed in

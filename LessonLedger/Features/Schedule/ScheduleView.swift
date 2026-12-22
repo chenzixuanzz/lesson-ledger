@@ -645,7 +645,7 @@ struct ScheduleView: View {
 
             SessionActionOverlay(
                 session: session,
-                institutionName: store.institution(for: session.institutionID)?.name ?? "未知机构",
+                institutionName: session.institutionID.flatMap { store.institution(for: $0)?.name } ?? "独立学生",
                 onClose: { hideSessionActions() },
                 onReschedule: { chooseReschedule(session) },
                 onEdit: { chooseEdit(session) }
@@ -1023,7 +1023,7 @@ private struct SessionActionOverlay: View {
                 icon: "slider.horizontal.3",
                 title: "编辑课程详情",
                 badge: "改信息",
-                subtitle: "修改学生、机构、教室名、单价，或删除这一节 / 整批删除。",
+                subtitle: "修改学生、机构、教室名、每小时单价，或删除这一节 / 整批删除。",
                 highlighted: false,
                 action: onEdit
             )

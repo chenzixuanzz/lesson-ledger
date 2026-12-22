@@ -85,12 +85,14 @@ struct RescheduleView: View {
     }
 
     private var institutionName: String {
-        store.institution(for: session.institutionID)?.name ?? "未知机构"
+        guard let institutionID = session.institutionID else { return "独立学生（家长直接结算）" }
+        return store.institution(for: institutionID)?.name ?? "未知机构"
     }
 
     private var roomText: String {
         let trimmed = session.roomName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return trimmed.isEmpty ? institutionName : trimmed
+        if !trimmed.isEmpty { return trimmed }
+        return session.institutionID == nil ? "私教" : institutionName
     }
 
     private var originalDate: Date {

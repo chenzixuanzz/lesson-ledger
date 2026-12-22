@@ -31,10 +31,21 @@ struct Institution: Identifiable, Codable, Hashable {
 
 struct Student: Identifiable, Codable, Hashable {
     var id: UUID = UUID()
-    var institutionID: UUID
+    /// 挂靠机构；为空表示独立学生（家长直接结算），结算时按学生本人姓名单独列出。
+    var institutionID: UUID? = nil
     var name: String
     var grade: String? = nil
     var pricePerLesson: Decimal
+    /// 独立学生自己的发薪日；挂靠机构的学生使用机构的发薪日。
+    var privatePayday: Payday? = nil
+
+    var isIndependent: Bool {
+        institutionID == nil
+    }
+
+    var effectivePayday: Payday {
+        privatePayday ?? .first
+    }
 
     var displayName: String {
         let trimmedGrade = grade?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -143,7 +154,8 @@ struct CourseSession: Identifiable, Codable, Hashable {
     var periodID: UUID
     var startMinutes: Int
     var endMinutes: Int
-    var institutionID: UUID
+    /// 挂靠机构；为空表示独立学生（家长直接结算）。
+    var institutionID: UUID?
     var studentName: String
     /// 教室名（可选）。为空时课表格子会显示所属机构名。
     var roomName: String? = nil
@@ -163,6 +175,10 @@ struct AppData: Codable {
     var isSampleData: Bool
     /// 是否在课表格子里显示每节课的费用。默认关闭，避免课表截图发给家长时露出价格。
     var scheduleShowsPrice: Bool
+    /// 计费口径版本：1 = 旧版按「元 / 节」填写；2 = 按「元 / 小时」填写，再按每节实际时长折算节价。
+    var pricingVersion: Int
+
+    static let currentPricingVersion = 2
 
     /// 旧版单课表数据迁移时使用的固定 ID，保证本机与 iCloud 对同一份旧数据生成相同结构。
     static let legacyTimetableID = UUID(uuidString: "00000000-0000-0000-0000-000000000001") ?? UUID()
@@ -191,7 +207,8 @@ struct AppData: Codable {
         students: [Student] = [],
         sessions: [CourseSession],
         isSampleData: Bool,
-        scheduleShowsPrice: Bool = false
+        scheduleShowsPrice: Bool = false,
+        pricingVersion: Int = AppData.currentPricingVersion
     ) {
         let resolvedTimetables: [Timetable]
         if timetables.isEmpty {
@@ -218,6 +235,7 @@ struct AppData: Codable {
         self.sessions = sessions
         self.isSampleData = isSampleData
         self.scheduleShowsPrice = scheduleShowsPrice
+        self.pricingVersion = pricingVersion
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -229,6 +247,7 @@ struct AppData: Codable {
         case sessions
         case isSampleData
         case scheduleShowsPrice
+        case pricingVersion
         // 旧版字段：只用于读取旧备份/旧本机数据，以及写出时兼容旧版 App。
         case semesterName
         case semesterStart
@@ -291,6 +310,7 @@ struct AppData: Codable {
         self.sessions = decodedSessions
         self.isSampleData = decodedSample
         self.scheduleShowsPrice = try container.decodeIfPresent(Bool.self, forKey: .scheduleShowsPrice) ?? false
+        self.pricingVersion = try container.decodeIfPresent(Int.self, forKey: .pricingVersion) ?? 1
     }
 
     func encode(to encoder: Encoder) throws {
@@ -304,6 +324,7 @@ struct AppData: Codable {
         try container.encode(sessions, forKey: .sessions)
         try container.encode(isSampleData, forKey: .isSampleData)
         try container.encode(scheduleShowsPrice, forKey: .scheduleShowsPrice)
+        try container.encode(pricingVersion, forKey: .pricingVersion)
         // 兼容旧版 App 的读取逻辑。
         try container.encode(active.name, forKey: .semesterName)
         try container.encode(active.startDate, forKey: .semesterStart)

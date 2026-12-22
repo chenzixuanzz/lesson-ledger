@@ -225,6 +225,24 @@ enum ScheduleEngine {
         NSDecimalNumber(decimal: amount).stringValue
     }
 
+    // MARK: - Pricing
+
+    /// 金额统一保留两位小数，避免 1.5 小时等折算出现分以下的浮点尾数。
+    static func roundedMoney(_ amount: Decimal) -> Decimal {
+        var input = amount
+        var rounded = Decimal()
+        NSDecimalRound(&rounded, &input, 2, .plain)
+        return rounded
+    }
+
+    /// 按每小时单价和本节课实际时长计算这一节的费用。
+    static func sessionPrice(hourlyRate: Decimal, startMinutes: Int, endMinutes: Int) -> Decimal {
+        let minutes = max(0, endMinutes - startMinutes)
+        guard minutes > 0, hourlyRate > 0 else { return .zero }
+        let raw = hourlyRate * Decimal(minutes) / Decimal(60)
+        return roundedMoney(raw)
+    }
+
     static func parsePrice(_ text: String) -> Decimal? {
         let cleaned = text
             .trimmingCharacters(in: .whitespacesAndNewlines)
