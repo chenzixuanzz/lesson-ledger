@@ -249,11 +249,11 @@ struct BackupView: View {
             badge("未开启", color: Theme.textSecondary, background: Theme.surfaceMuted)
         case .syncing:
             badge("同步中", color: Theme.accent, background: Theme.accentSoft)
-        case .synced:
+        case .synced(_):
             badge("已同步", color: Theme.success, background: Theme.successSoft)
         case .conflict:
             badge("有冲突", color: Theme.danger, background: Theme.dangerSoft)
-        case .error:
+        case .error(_):
             badge("需处理", color: Theme.danger, background: Theme.dangerSoft)
         }
     }
