@@ -513,14 +513,19 @@ private struct SessionTile: View {
     var body: some View {
         Button(action: onTap) {
             VStack(spacing: 0) {
+                // 时间条整体下移一点，避免顶部圆角裁到时间文字；上方露出一小条课程色块
+                Color.clear
+                    .frame(height: isWide ? 2.5 : 1.8)
+
                 Text(timeText)
                     .font(.system(size: isWide ? 11 : 8.4, weight: .bold, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(Color.white)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.55)
+                    .minimumScaleFactor(0.6)
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, isWide ? 4.5 : 2.8)
+                    .padding(.top, isWide ? 5 : 3.4)
+                    .padding(.bottom, isWide ? 4 : 2.6)
                     .background(Theme.tileTimeHeader)
 
                 VStack(spacing: isWide ? 2.5 : 1.2) {

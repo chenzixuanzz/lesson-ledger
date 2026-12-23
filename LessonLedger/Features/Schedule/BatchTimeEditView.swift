@@ -8,13 +8,26 @@ struct BatchTimeEditView: View {
     let onSaved: (Date) -> Void
 
     @State private var startTime: Date
+    @State private var selectedWeekday: Int
+    @State private var selectedWeeks: Set<Int> = []
+    @State private var didPrepare = false
     @State private var showError = false
     @State private var errorMessage = ""
+
+    private struct WeekOption: Identifiable {
+        let number: Int
+        let start: Date
+        let end: Date
+        var id: Int { number }
+    }
 
     init(session: CourseSession, onSaved: @escaping (Date) -> Void) {
         self.session = session
         self.onSaved = onSaved
         _startTime = State(initialValue: ScheduleEngine.dateForTime(minutes: session.startMinutes))
+        let weekday = ScheduleEngine.date(fromKey: session.date)
+            .map { ScheduleEngine.weekdayIndex(for: $0) } ?? 1
+        _selectedWeekday = State(initialValue: weekday)
     }
 
     // MARK: - Batch data
@@ -31,6 +44,14 @@ struct BatchTimeEditView: View {
 
     private var batchIDs: Set<UUID> {
         Set(batchSessions.map { $0.id })
+    }
+
+    private var timetable: Timetable {
+        if let timetableID = session.timetableID,
+           let found = store.data.timetables.first(where: { $0.id == timetableID }) {
+            return found
+        }
+        return store.data.activeTimetable
     }
 
     private func durationMinutes(of item: CourseSession) -> Int {
@@ -65,24 +86,86 @@ struct BatchTimeEditView: View {
         return (index, store.data.periods[index])
     }
 
+    // MARK: - Weekday & weeks
+
+    private var originalTappedWeekday: Int {
+        ScheduleEngine.date(fromKey: session.date)
+            .map { ScheduleEngine.weekdayIndex(for: $0) } ?? 1
+    }
+
+    private var originalWeekNumbers: Set<Int> {
+        let startKey = timetable.startDate
+        return Set(batchSessions.compactMap { item in
+            guard let date = ScheduleEngine.date(fromKey: item.date) else { return nil }
+            return ScheduleEngine.weekNumber(for: date, semesterStartKey: startKey)
+        })
+    }
+
+    private var weekdayChanged: Bool {
+        selectedWeekday != originalTappedWeekday
+    }
+
+    private var weeksChanged: Bool {
+        didPrepare && selectedWeeks != originalWeekNumbers
+    }
+
+    /// 只要周几或周次变了，就需要按新规则重新生成整批课程。
+    private var rebuildNeeded: Bool {
+        weekdayChanged || weeksChanged
+    }
+
+    private var plannedDates: [Date] {
+        let startKey = timetable.startDate
+        return selectedWeeks.sorted().compactMap { week in
+            guard let weekStart = ScheduleEngine.weekStart(
+                forWeekNumber: week,
+                semesterStartKey: startKey
+            ) else { return nil }
+            return ScheduleEngine.addDays(weekStart, selectedWeekday - 1)
+        }
+    }
+
+    private var weekOptions: [WeekOption] {
+        let maxWeek = max(1, timetable.totalWeeks)
+        return (1...maxWeek).compactMap { number in
+            guard let start = ScheduleEngine.weekStart(
+                forWeekNumber: number,
+                semesterStartKey: timetable.startDate
+            ) else { return nil }
+            return WeekOption(number: number, start: start, end: ScheduleEngine.addDays(start, 6))
+        }
+    }
+
+    private var weekColumns: [GridItem] {
+        [GridItem(.adaptive(minimum: 96), spacing: 8)]
+    }
+
+    private var weekdayColumns: [GridItem] {
+        Array(repeating: GridItem(.flexible(), spacing: 6), count: 7)
+    }
+
+    // MARK: - Validation
+
     private var conflicts: [(date: String, student: String)] {
         guard let period = targetPeriod?.period else { return [] }
         let excluded = batchIDs
-        let allSessions = store.data.sessions
-        var result: [(date: String, student: String)] = []
-        for target in batchSessions {
-            if let other = allSessions.first(where: { candidate in
+        let keys = rebuildNeeded
+            ? plannedDates.map { ScheduleEngine.dateKey(from: $0) }
+            : batchSessions.map { $0.date }
+        var result: [(String, String)] = []
+        for key in keys {
+            if let other = store.data.sessions.first(where: { candidate in
                 !excluded.contains(candidate.id)
-                    && candidate.date == target.date
+                    && candidate.date == key
                     && candidate.periodID == period.id
             }) {
-                result.append((target.date, other.studentName))
+                result.append((key, other.studentName))
             }
         }
         return result
     }
 
-    private var hasChanged: Bool {
+    private var timeChanged: Bool {
         let targetPeriodID = targetPeriod?.period.id
         return batchSessions.contains { item in
             item.startMinutes != startMinutes
@@ -91,12 +174,23 @@ struct BatchTimeEditView: View {
         }
     }
 
+    private var hasChanged: Bool {
+        timeChanged || rebuildNeeded
+    }
+
     private var timeFitsInDay: Bool {
-        batchSessions.allSatisfy { startMinutes + durationMinutes(of: $0) <= 23 * 60 + 59 }
+        if rebuildNeeded {
+            return startMinutes + durationMinutes(of: session) <= 23 * 60 + 59
+        }
+        return batchSessions.allSatisfy { startMinutes + durationMinutes(of: $0) <= 23 * 60 + 59 }
     }
 
     private var canSubmit: Bool {
-        targetPeriod != nil && timeFitsInDay && hasChanged && conflicts.isEmpty
+        targetPeriod != nil
+            && timeFitsInDay
+            && hasChanged
+            && conflicts.isEmpty
+            && (!rebuildNeeded || !selectedWeeks.isEmpty)
     }
 
     private var batchWeekdayText: String {
@@ -113,6 +207,25 @@ struct BatchTimeEditView: View {
             "\(ScheduleEngine.timeText(minutes: item.startMinutes))–\(ScheduleEngine.timeText(minutes: item.endMinutes))"
         }).sorted()
         return texts.isEmpty ? "—" : texts.joined(separator: " / ")
+    }
+
+    private var originalWeeksText: String {
+        let weeks = originalWeekNumbers.sorted()
+        guard !weeks.isEmpty else { return "—" }
+        var parts: [String] = []
+        var rangeStart = weeks[0]
+        var previous = weeks[0]
+        for week in weeks.dropFirst() {
+            if week == previous + 1 {
+                previous = week
+            } else {
+                parts.append(rangeStart == previous ? "第\(rangeStart)周" : "第\(rangeStart)–\(previous)周")
+                rangeStart = week
+                previous = week
+            }
+        }
+        parts.append(rangeStart == previous ? "第\(rangeStart)周" : "第\(rangeStart)–\(previous)周")
+        return parts.joined(separator: "、")
     }
 
     private var mixedTimeNote: String? {
@@ -142,7 +255,7 @@ struct BatchTimeEditView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     SheetTopBar(
                         title: "整体调整每周时间",
-                        subtitle: "只改这个固定课程批次的每周开始时间（迟到顺延、整体提前或推后都行），日期、星期、学生和课时费都不变。"
+                        subtitle: "先选每周几上课，再调时间段，最后勾选覆盖哪几周（放假那周不勾即可）。只改这个固定课程批次，学生和课时费不变。"
                     ) {
                         dismiss()
                     }
@@ -160,6 +273,7 @@ struct BatchTimeEditView: View {
         .safeAreaInset(edge: .bottom) {
             bottomBar
         }
+        .onAppear(perform: prepareIfNeeded)
         .alert("无法整体调整", isPresented: $showError) {
             Button("知道了", role: .cancel) {}
         } message: {
@@ -167,6 +281,12 @@ struct BatchTimeEditView: View {
         }
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
+    }
+
+    private func prepareIfNeeded() {
+        guard !didPrepare else { return }
+        didPrepare = true
+        selectedWeeks = originalWeekNumbers
     }
 
     // MARK: - Cards
@@ -190,6 +310,7 @@ struct BatchTimeEditView: View {
             VStack(alignment: .leading, spacing: 6) {
                 infoRow(label: "本批次", value: "\(batchSessions.count) 节课")
                 infoRow(label: "每周", value: batchWeekdayText)
+                infoRow(label: "覆盖周次", value: originalWeeksText)
                 infoRow(label: "原时间", value: originalTimeSummary)
                 infoRow(label: "教室名", value: roomText)
             }
@@ -200,7 +321,7 @@ struct BatchTimeEditView: View {
                     .fill(Theme.paper)
             )
 
-            Text("确认后，这个批次里的 \(batchSessions.count) 节课都会改到新的开始时间；日期和星期保持不变，每节时长保持各自原样。如果只想改这一节，请关闭本页改用「只调这一节时间」。")
+            Text("不改周几和周次、只改开始时间时，每节课时长保持各自原样；一旦改了周几或周次，会删除本批次并按要求重新生成新课，每节时长统一为你点击的这一节（\(ScheduleEngine.durationText(startMinutes: session.startMinutes, endMinutes: session.endMinutes))）。")
                 .font(.caption)
                 .foregroundStyle(Theme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -209,6 +330,28 @@ struct BatchTimeEditView: View {
 
     private var newTimeCard: some View {
         FormCard("新的每周时间") {
+            VStack(alignment: .leading, spacing: 7) {
+                FieldLabel("每周几上课")
+                LazyVGrid(columns: weekdayColumns, spacing: 6) {
+                    ForEach(1...7, id: \.self) { weekday in
+                        SelectionPill(
+                            title: ScheduleEngine.weekdayShortName(weekday),
+                            isSelected: selectedWeekday == weekday
+                        ) {
+                            selectedWeekday = weekday
+                        }
+                        .accessibilityLabel(ScheduleEngine.weekdayName(weekday))
+                    }
+                }
+                Text("当前：每周\(batchWeekdayText)；点选新星期后，整批课程会改到「每周\(ScheduleEngine.weekdayName(selectedWeekday))」。")
+                    .font(.caption)
+                    .foregroundStyle(Theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Divider()
+                .overlay(Theme.line)
+
             HStack {
                 FieldLabel("开始时间")
                 Spacer()
@@ -238,13 +381,76 @@ struct BatchTimeEditView: View {
                     .foregroundStyle(Theme.textSecondary)
             }
 
-            Text("结束时间按原课时长自动计算：\(ScheduleEngine.timeText(minutes: startMinutes)) 开始，本节原时长 \(ScheduleEngine.durationText(startMinutes: session.startMinutes, endMinutes: session.endMinutes))，预计 \(newTimeText) 结束。")
+            Text("结束时间按课程时长自动计算：\(ScheduleEngine.timeText(minutes: startMinutes)) 开始，预计 \(newTimeText) 结束。")
                 .font(.caption)
                 .foregroundStyle(Theme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
 
             if let mixedTimeNote {
                 Text(mixedTimeNote)
+                    .font(.caption)
+                    .foregroundStyle(Theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Divider()
+                .overlay(Theme.line)
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Text("当前课表：\(timetable.name)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Theme.textSecondary)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    Button("全选") {
+                        selectedWeeks = Set(weekOptions.map { $0.number })
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.ink)
+                    .buttonStyle(.plain)
+
+                    Button("清空") {
+                        selectedWeeks.removeAll()
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.textSecondary)
+                    .buttonStyle(.plain)
+                }
+
+                LazyVGrid(columns: weekColumns, spacing: 8) {
+                    ForEach(weekOptions) { option in
+                        let isSelected = selectedWeeks.contains(option.number)
+                        Button {
+                            toggleWeek(option.number)
+                        } label: {
+                            VStack(spacing: 3) {
+                                Text("第\(option.number)周")
+                                    .font(.subheadline.weight(.semibold))
+                                Text("\(ScheduleEngine.slashDate(option.start))–\(ScheduleEngine.slashDate(option.end))")
+                                    .font(.system(size: 10, weight: .medium, design: .rounded))
+                                    .monospacedDigit()
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.75)
+                            }
+                            .foregroundStyle(isSelected ? Color.white : Theme.textPrimary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .padding(.horizontal, 4)
+                            .background(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(isSelected ? Theme.ink : Theme.paper)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .stroke(isSelected ? Color.clear : Theme.line, lineWidth: 1)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                Text("已选 \(selectedWeeks.count) 周，可勾选连续或不连续的周次；中间放假的那一周不勾即可。共 \(weekOptions.count) 周。")
                     .font(.caption)
                     .foregroundStyle(Theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -271,7 +477,7 @@ struct BatchTimeEditView: View {
                 Image(systemName: "clock.arrow.2.circlepath")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(Theme.textSecondary)
-                Text("还没有改动。请选择新的开始时间，或直接点「推迟 20 分钟 / 提前 20 分钟」。改完后这个批次的 \(batchSessions.count) 节课会一起更新。")
+                Text("还没有改动。可以改每周几上课、开始时间，以及勾选覆盖哪几周；确认后这个批次的 \(batchSessions.count) 节课会一起更新。")
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(Theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -306,6 +512,26 @@ struct BatchTimeEditView: View {
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
                     .stroke(Theme.danger.opacity(0.25), lineWidth: 1)
             )
+        } else if rebuildNeeded && selectedWeeks.isEmpty {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Theme.danger)
+                Text("还没有勾选任何一周。请在「勾选哪几周」里至少选一周（放假不上课的周不勾即可）。")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Theme.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(Theme.dangerSoft)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .stroke(Theme.danger.opacity(0.25), lineWidth: 1)
+            )
         } else if !conflicts.isEmpty {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: "exclamationmark.triangle.fill")
@@ -315,14 +541,15 @@ struct BatchTimeEditView: View {
                     Text("有 \(conflicts.count) 节课会撞课")
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(Theme.textPrimary)
-                    ForEach(Array(conflicts.prefix(3)), id: \.date) { item in
+                    ForEach(0..<min(3, conflicts.count), id: \.self) { index in
+                        let item = conflicts[index]
                         Text("\(ScheduleEngine.dayTitle(ScheduleEngine.date(fromKey: item.date) ?? Date()))已有「\(item.student)」")
                             .font(.caption.weight(.medium))
                             .foregroundStyle(Theme.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     if conflicts.count > 3 {
-                        Text("等 \(conflicts.count) 处冲突，请换一个开始时间。")
+                        Text("等 \(conflicts.count) 处冲突，请换一个开始时间或周次。")
                             .font(.caption.weight(.medium))
                             .foregroundStyle(Theme.textSecondary)
                     }
@@ -340,25 +567,37 @@ struct BatchTimeEditView: View {
             )
         } else if let targetPeriod {
             VStack(alignment: .leading, spacing: 9) {
-                Text("整体调整后的每周时间")
+                Text(rebuildNeeded ? "重新生成后的每周时间" : "整体调整后的每周时间")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(Theme.onInkMuted)
 
-                Text("每周\(batchWeekdayText) · \(newTimeText)")
+                Text(rebuildNeeded
+                     ? "每周\(ScheduleEngine.weekdayName(selectedWeekday)) · \(newTimeText)"
+                     : "每周\(batchWeekdayText) · \(newTimeText)")
                     .font(.system(size: 20, weight: .bold, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(.white)
                     .fixedSize(horizontal: false, vertical: true)
 
-                Text("「\(session.studentName)」本批次 \(batchSessions.count) 节课全部生效 · 第\(targetPeriod.index + 1)节 · \(institutionName)")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(Theme.onInkMuted)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                Text("日期、星期、教室名和每节课时费保持不变。")
-                    .font(.caption)
-                    .foregroundStyle(Theme.onInkMuted)
-                    .fixedSize(horizontal: false, vertical: true)
+                if rebuildNeeded {
+                    Text("「\(session.studentName)」\(selectedWeeks.count) 周 × 每周 1 节 = \(plannedDates.count) 节新课 · 第\(targetPeriod.index + 1)节 · \(institutionName)")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(Theme.onInkMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("原批次 \(batchSessions.count) 节会被替换；每节时长统一为 \(ScheduleEngine.durationText(startMinutes: session.startMinutes, endMinutes: session.endMinutes))。单独改过价的节恢复按每小时单价计算。")
+                        .font(.caption)
+                        .foregroundStyle(Theme.onInkMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("「\(session.studentName)」本批次 \(batchSessions.count) 节课全部生效 · 第\(targetPeriod.index + 1)节 · \(institutionName)")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(Theme.onInkMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("日期、星期、覆盖周次、教室名和每节课时费保持不变。")
+                        .font(.caption)
+                        .foregroundStyle(Theme.onInkMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .padding(18)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -410,7 +649,9 @@ struct BatchTimeEditView: View {
                 .fill(Theme.line)
                 .frame(height: 1)
             PrimaryActionButton(
-                title: hasChanged ? "确认整体调整 \(batchSessions.count) 节课" : "请选择新的开始时间",
+                title: hasChanged
+                    ? (rebuildNeeded ? "确认重新生成 \(plannedDates.count) 节课" : "确认整体调整 \(batchSessions.count) 节课")
+                    : "请选择周几、时间或周次",
                 isEnabled: canSubmit,
                 action: submit
             )
@@ -422,6 +663,14 @@ struct BatchTimeEditView: View {
     }
 
     // MARK: - Actions
+
+    private func toggleWeek(_ number: Int) {
+        if selectedWeeks.contains(number) {
+            selectedWeeks.remove(number)
+        } else {
+            selectedWeeks.insert(number)
+        }
+    }
 
     private func shiftStart(by delta: Int) {
         let latest = max(0, 23 * 60 + 59 - maxDurationMinutes)
@@ -439,29 +688,54 @@ struct BatchTimeEditView: View {
             fail("当前课表还没有可用时段，无法整体调整。")
             return
         }
-        guard timeFitsInDay, endMinutes(for: session) > startMinutes else {
+        guard timeFitsInDay else {
             fail("开始时间太晚了，结束时间会超过 23:59，请提前开始时间。")
             return
         }
         guard hasChanged else {
-            fail("还没有改动，请选择新的开始时间。")
+            fail("还没有改动，请选择周几、开始时间或周次。")
+            return
+        }
+        if rebuildNeeded, selectedWeeks.isEmpty {
+            fail("还没有勾选任何一周，请在「勾选哪几周」里至少选一周。")
             return
         }
         if let firstConflict = conflicts.first {
             let dateTitle = ScheduleEngine.dayTitle(ScheduleEngine.date(fromKey: firstConflict.date) ?? Date())
-            fail("\(dateTitle)已经有「\(firstConflict.student)」的课，请换一个开始时间。")
+            fail("\(dateTitle)已经有「\(firstConflict.student)」的课，请换一个开始时间或周次。")
             return
         }
 
         let period = targetPeriod.period
-        let updated: [CourseSession] = batchSessions.map { item in
-            var next = item
-            next.periodID = period.id
-            next.startMinutes = startMinutes
-            next.endMinutes = endMinutes(for: item)
-            return next
+        if rebuildNeeded {
+            if let batchID = session.batchID {
+                store.deleteBatch(batchID)
+            } else {
+                store.deleteSession(session.id)
+            }
+            let duration = durationMinutes(of: session)
+            var created: [CourseSession] = []
+            for date in plannedDates {
+                var item = session
+                item.id = UUID()
+                item.date = ScheduleEngine.dateKey(from: date)
+                item.periodID = period.id
+                item.startMinutes = startMinutes
+                item.endMinutes = min(23 * 60 + 59, startMinutes + duration)
+                item.customPrice = nil
+                created.append(item)
+            }
+            store.addSessions(created)
+        } else {
+            let updated: [CourseSession] = batchSessions.map { item in
+                var next = item
+                next.periodID = period.id
+                next.startMinutes = startMinutes
+                next.endMinutes = endMinutes(for: item)
+                return next
+            }
+            store.saveSessions(updated)
         }
-        store.saveSessions(updated)
         let originalDate = ScheduleEngine.date(fromKey: session.date) ?? Date()
         onSaved(originalDate)
         dismiss()

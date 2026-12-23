@@ -10,34 +10,43 @@ struct RootView: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.scenePhase) private var scenePhase
     @State private var selectedTab: AppTab = .schedule
+    @State private var slideDirection: Edge = .trailing
+
+    /// 主 Dock 悬浮在内容上方，ScheduleView 需要知道它占了多少高度，
+    /// 把自己的按钮栏往上抬，避免被主 Dock 盖住。
+    private let dockBottomInset: CGFloat = 84
+
+    private var tabIndex: Int {
+        switch selectedTab {
+        case .schedule: return 0
+        case .institutions: return 1
+        case .more: return 2
+        }
+    }
+
+    private var oppositeSlide: Edge {
+        slideDirection == .trailing ? .leading : .trailing
+    }
 
     var body: some View {
         ZStack {
             Theme.paper.ignoresSafeArea()
 
-            VStack(spacing: 0) {
-                Group {
-                    switch selectedTab {
-                    case .schedule:
-                        ScheduleView(onOpenInstitutions: {
-                            withAnimation(.easeInOut(duration: 0.16)) {
-                                selectedTab = .institutions
-                            }
-                        })
-                    case .institutions:
-                        InstitutionsView()
-                    case .more:
-                        MoreView(onOpenInstitutions: {
-                            withAnimation(.easeInOut(duration: 0.16)) {
-                                selectedTab = .institutions
-                            }
-                        })
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                tabBar
+            // 内容区域：tab 切换时整页从玻璃下方横向滑过
+            ZStack {
+                tabContent
+                    .id(selectedTab)
+                    .transition(.asymmetric(
+                        insertion: .move(edge: slideDirection),
+                        removal: .move(edge: oppositeSlide)
+                    ))
             }
+            .clipped()
+        }
+        .overlay(alignment: .bottom) {
+            tabBar
+                .padding(.horizontal, 16)
+                .padding(.bottom, 10)
         }
         .onAppear {
             store.syncNow()
@@ -49,6 +58,29 @@ struct RootView: View {
         }
     }
 
+    @ViewBuilder
+    private var tabContent: some View {
+        switch selectedTab {
+        case .schedule:
+            ScheduleView(
+                onOpenInstitutions: {
+                    switchToTab(.institutions)
+                },
+                bottomInset: dockBottomInset
+            )
+        case .institutions:
+            InstitutionsView()
+        case .more:
+            MoreView(
+                onOpenInstitutions: {
+                    switchToTab(.institutions)
+                }
+            )
+        }
+    }
+
+    /// 悬浮液态玻璃主 Dock：按钮透明化只留图标 + 文字，支持左右滑动手势切页，
+    /// 切换时内容从玻璃下方滑过，玻璃折射/模糊随之变化（苹果原生液态玻璃滑动特效）。
     private var tabBar: some View {
         HStack(spacing: 4) {
             tabButton(.schedule, title: "课表", icon: "calendar")
@@ -59,16 +91,52 @@ struct RootView: View {
         .padding(.vertical, 7)
         .liquidGlassSurface(cornerRadius: 30)
         .shadow(color: Theme.ink.opacity(0.12), radius: 16, x: 0, y: 8)
-        .padding(.horizontal, 16)
-        .padding(.bottom, 10)
+        .gesture(dockSwipeGesture)
+        .accessibilityLabel("底部导航，左右滑动可切换页面")
+    }
+
+    /// 在 Dock 玻璃上左右滑动即可切换课表 / 机构 / 更多，滑动方向决定内容滑入方向。
+    private var dockSwipeGesture: some Gesture {
+        DragGesture(minimumDistance: 22)
+            .onEnded { value in
+                let horizontal = value.translation.width
+                let vertical = value.translation.height
+                guard abs(horizontal) > 44, abs(horizontal) > abs(vertical) * 1.3 else { return }
+                if horizontal < 0 {
+                    switchToTab(tabIndex + 1)
+                } else {
+                    switchToTab(tabIndex - 1)
+                }
+            }
+    }
+
+    private func switchToTab(_ index: Int) {
+        guard index >= 0, index <= 2 else { return }
+        let target: AppTab = [.schedule, .institutions, .more][index]
+        switchToTab(target)
+    }
+
+    private func switchToTab(_ tab: AppTab) {
+        guard tab != selectedTab else { return }
+        let from = tabIndex
+        slideDirection = tabOrderIndex(tab) > from ? .trailing : .leading
+        withAnimation(.spring(response: 0.4, dampingFraction: 0.88)) {
+            selectedTab = tab
+        }
+    }
+
+    private func tabOrderIndex(_ tab: AppTab) -> Int {
+        switch tab {
+        case .schedule: return 0
+        case .institutions: return 1
+        case .more: return 2
+        }
     }
 
     private func tabButton(_ tab: AppTab, title: String, icon: String) -> some View {
         let isSelected = selectedTab == tab
         return Button {
-            withAnimation(.easeInOut(duration: 0.16)) {
-                selectedTab = tab
-            }
+            switchToTab(tab)
         } label: {
             VStack(spacing: 3) {
                 ZStack {

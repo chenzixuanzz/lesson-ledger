@@ -313,7 +313,7 @@ struct InstitutionsView: View {
                     }
                     .padding(.horizontal, isWide ? 28 : 16)
                     .padding(.top, 4)
-                    .padding(.bottom, 28)
+                    .padding(.bottom, 118)
                     .frame(maxWidth: 1120)
                     .frame(maxWidth: .infinity)
                 }

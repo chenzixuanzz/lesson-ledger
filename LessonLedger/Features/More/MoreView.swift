@@ -42,7 +42,7 @@ struct MoreView: View {
                     }
                     .padding(.horizontal, 18)
                     .padding(.top, 8)
-                    .padding(.bottom, 26)
+                    .padding(.bottom, 118)
                     .frame(maxWidth: 760)
                     .frame(maxWidth: .infinity)
                 }

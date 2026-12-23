@@ -32,6 +32,8 @@ struct ScheduleView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     var onOpenInstitutions: () -> Void = {}
+    /// 上层（主 Dock 悬浮玻璃）占用的底部高度，把自己的悬浮按钮栏往上抬，避免被主 Dock 盖住。
+    var bottomInset: CGFloat = 0
 
     @State private var anchorDate: Date = Date()
     @State private var didAlignTimetable = false
@@ -148,7 +150,7 @@ struct ScheduleView: View {
                         }
                         .padding(.horizontal, isWide ? 24 : 10)
                         .padding(.top, 4)
-                        .padding(.bottom, 122)
+                        .padding(.bottom, 122 + bottomInset)
                         .frame(maxWidth: 1120)
                         .frame(maxWidth: .infinity)
                     }
@@ -335,7 +337,7 @@ struct ScheduleView: View {
             }
         }
         .padding(.horizontal, 12)
-        .padding(.bottom, 8)
+        .padding(.bottom, 8 + bottomInset)
     }
 
     private func timetableArea(height: CGFloat) -> some View {
