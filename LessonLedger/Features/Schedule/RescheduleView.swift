@@ -16,8 +16,10 @@ struct RescheduleView: View {
     @State private var selectedDate: Date
     @State private var startTime: Date
     @State private var durationMinutes: Int
+    @State private var shiftMinutesText: String = "20"
     @State private var showError = false
     @State private var errorMessage = ""
+    @FocusState private var shiftFieldFocused: Bool
 
     init(
         session: CourseSession,
@@ -130,6 +132,39 @@ struct RescheduleView: View {
         timeFitsInDay && endMinutes > startMinutes && hasChanged && conflict == nil && targetPeriod != nil
     }
 
+    private var shiftMinutes: Int? {
+        let trimmed = shiftMinutesText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let value = Int(trimmed), (1...600).contains(value) else { return nil }
+        return value
+    }
+
+    private var originalPrice: Decimal {
+        store.price(for: session)
+    }
+
+    private var previewPrice: Decimal {
+        if let customPrice = session.customPrice { return customPrice }
+        return ScheduleEngine.sessionPrice(
+            hourlyRate: store.hourlyRate(for: session),
+            startMinutes: startMinutes,
+            endMinutes: endMinutes
+        )
+    }
+
+    private var priceChanged: Bool {
+        previewPrice != originalPrice
+    }
+
+    private var previewPriceText: String {
+        if session.customPrice != nil {
+            return "固定价 \(ScheduleEngine.currency(originalPrice))（不变）"
+        }
+        if priceChanged {
+            return "\(ScheduleEngine.currency(originalPrice)) → \(ScheduleEngine.currency(previewPrice))（按新时长折算）"
+        }
+        return "\(ScheduleEngine.currency(previewPrice))（不变）"
+    }
+
     private var institutionName: String {
         guard let institutionID = session.institutionID else { return "独立学生（家长直接结算）" }
         return store.institution(for: institutionID)?.name ?? "未知机构"
@@ -183,9 +218,18 @@ struct RescheduleView: View {
                 .padding(.bottom, 112)
             }
             .scrollIndicators(.hidden)
+            .scrollDismissesKeyboard(.interactively)
         }
         .safeAreaInset(edge: .bottom) {
             bottomBar
+        }
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("完成") {
+                    shiftFieldFocused = false
+                }
+            }
         }
         .alert("无法调课", isPresented: $showError) {
             Button("知道了", role: .cancel) {}
@@ -265,7 +309,14 @@ struct RescheduleView: View {
                         }
                     }
                 }
+                Text("默认带入原课时长（\(ScheduleEngine.durationText(startMinutes: session.startMinutes, endMinutes: session.endMinutes))）；只有改这里，结束时间和课时费才会跟着改。")
+                    .font(.caption)
+                    .foregroundStyle(Theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+
+            Divider()
+                .overlay(Theme.line)
 
             HStack {
                 FieldLabel("开始时间")
@@ -279,27 +330,30 @@ struct RescheduleView: View {
                 .environment(\.locale, Locale(identifier: "zh_CN"))
             }
 
+            shiftControlPanel
+
             HStack(spacing: 8) {
-                quickShiftButton(title: "提前 20 分钟", delta: -20)
-                quickShiftButton(title: "推迟 20 分钟", delta: 20)
+                timeSummaryBox(
+                    label: "开始",
+                    time: ScheduleEngine.timeText(minutes: startMinutes),
+                    highlighted: false
+                )
+                Image(systemName: "arrow.right")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(Theme.accent)
+                timeSummaryBox(
+                    label: "结束（自动跟随）",
+                    time: ScheduleEngine.timeText(minutes: endMinutes),
+                    highlighted: true
+                )
             }
 
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                FieldLabel("结束时间（自动）")
-                Spacer()
-                Text(ScheduleEngine.timeText(minutes: endMinutes))
-                    .font(.system(size: 20, weight: .bold, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(Theme.ink)
-                Text("· \(ScheduleEngine.durationText(startMinutes: startMinutes, endMinutes: endMinutes))")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Theme.textSecondary)
-            }
-
-            Text("先选课程时长，再选开始时间，结束时间会自动算出几点到几点；也可以直接点「推迟 20 分钟 / 提前 20 分钟」。默认带入原课时长（\(ScheduleEngine.durationText(startMinutes: session.startMinutes, endMinutes: session.endMinutes))）。")
+            Text("开始时间提前或推迟多久，结束时间就同步移动多久，所以课程时长不变、课时费也不变。只有修改上面的「课程时长」，结束时间和费用才会重新计算。")
                 .font(.caption)
                 .foregroundStyle(Theme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
+
+            priceSummaryRow
 
             if !timeFitsInDay {
                 Text("开始时间太晚了，所选时长会超过 23:59，请把开始时间往前提或缩短课程时长。")
@@ -320,6 +374,200 @@ struct RescheduleView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    private var shiftControlPanel: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                FieldLabel("提前 / 推迟多久")
+                Spacer()
+                Text("可自由输入分钟数")
+                    .font(.caption2)
+                    .foregroundStyle(Theme.textSecondary)
+            }
+
+            HStack(spacing: 8) {
+                shiftButton(title: "提前", icon: "arrow.left", delta: -(shiftMinutes ?? 0))
+
+                HStack(spacing: 4) {
+                    TextField("20", text: $shiftMinutesText)
+                        .keyboardType(.numberPad)
+                        .multilineTextAlignment(.center)
+                        .font(.system(size: 17, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                        .focused($shiftFieldFocused)
+                        .frame(width: 46)
+                    Text("分钟")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Theme.textSecondary)
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 42)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Theme.surface)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(shiftMinutes == nil ? Theme.danger.opacity(0.7) : Theme.line, lineWidth: 1)
+                )
+
+                shiftButton(title: "推迟", icon: "arrow.right", delta: shiftMinutes ?? 0)
+            }
+
+            HStack(spacing: 6) {
+                Text("快捷")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(Theme.textSecondary)
+
+                ForEach([10, 20, 30, 60], id: \.self) { value in
+                    Button {
+                        shiftFieldFocused = false
+                        shiftMinutesText = "\(value)"
+                    } label: {
+                        Text("\(value)分钟")
+                            .font(.caption2.weight(.semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(shiftMinutes == value ? Color.white : Theme.textSecondary)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5)
+                            .background(
+                                Capsule().fill(shiftMinutes == value ? Theme.ink : Theme.surface)
+                            )
+                            .overlay(
+                                Capsule().stroke(shiftMinutes == value ? Color.clear : Theme.line, lineWidth: 1)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            if shiftMinutes == nil {
+                Text("请输入 1–600 的整数分钟，例如 15、35、60。")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.danger)
+            } else {
+                Text("输入任意分钟数，再点「提前」或「推迟」；开始和结束时间会一起移动。")
+                    .font(.caption)
+                    .foregroundStyle(Theme.textSecondary)
+            }
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                .fill(Theme.paper)
+        )
+    }
+
+    private var priceSummaryRow: some View {
+        HStack(alignment: .center, spacing: 10) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(priceChanged ? Theme.accent.opacity(0.16) : Theme.surfaceMuted)
+                Image(systemName: "banknote.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(priceChanged ? Theme.accentDeep : Theme.textSecondary)
+            }
+            .frame(width: 34, height: 34)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("课时费")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.textSecondary)
+
+                if session.customPrice != nil {
+                    Text("固定价 \(ScheduleEngine.currency(originalPrice)) · 调课不变")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(Theme.textPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                } else if priceChanged {
+                    Text("\(ScheduleEngine.currency(originalPrice)) → \(ScheduleEngine.currency(previewPrice))")
+                        .font(.subheadline.weight(.bold))
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.accentDeep)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                    Text("已改课程时长：\(ScheduleEngine.durationText(startMinutes: startMinutes, endMinutes: endMinutes)) × \(ScheduleEngine.currency(store.hourlyRate(for: session)))/小时")
+                        .font(.caption2)
+                        .foregroundStyle(Theme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("\(ScheduleEngine.currency(previewPrice)) · 时长不变，费用不变")
+                        .font(.subheadline.weight(.bold))
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.textPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                }
+            }
+
+            Spacer(minLength: 0)
+        }
+        .padding(11)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(priceChanged ? Theme.accentSoft : Theme.paper)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(priceChanged ? Theme.accent.opacity(0.35) : Theme.line, lineWidth: 1)
+        )
+    }
+
+    private func timeSummaryBox(label: String, time: String, highlighted: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(highlighted ? Theme.accentDeep : Theme.textSecondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+            Text(time)
+                .font(.system(size: 22, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(Theme.ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.72)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(highlighted ? Theme.accentSoft : Theme.paper)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(highlighted ? Theme.accent.opacity(0.35) : Theme.line, lineWidth: 1)
+        )
+    }
+
+    private func shiftButton(title: String, icon: String, delta: Int) -> some View {
+        let enabled = shiftMinutes != nil
+        return Button {
+            shiftFieldFocused = false
+            shiftStart(by: delta)
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: icon)
+                    .font(.system(size: 11, weight: .bold))
+                Text(title)
+                    .font(.subheadline.weight(.bold))
+            }
+            .foregroundStyle(enabled ? Theme.ink : Theme.textSecondary.opacity(0.45))
+            .frame(maxWidth: .infinity)
+            .frame(height: 42)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Theme.surface)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(Theme.line, lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
     }
 
     @ViewBuilder
@@ -406,6 +654,11 @@ struct RescheduleView: View {
                     .foregroundStyle(Theme.onInkMuted)
                     .fixedSize(horizontal: false, vertical: true)
 
+                Text("课时费 \(previewPriceText)")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.92))
+                    .fixedSize(horizontal: false, vertical: true)
+
                 Text("原时间 \(originalDateTitle) \(originalTimeText) 会空出来，可以继续排其他学生。")
                     .font(.caption)
                     .foregroundStyle(Theme.onInkMuted)
@@ -418,27 +671,6 @@ struct RescheduleView: View {
                     .fill(Theme.ink)
             )
         }
-    }
-
-    private func quickShiftButton(title: String, delta: Int) -> some View {
-        Button {
-            shiftStart(by: delta)
-        } label: {
-            Text(title)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(Theme.ink)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 9)
-                .background(
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .fill(Theme.paper)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .stroke(Theme.line, lineWidth: 1)
-                )
-        }
-        .buttonStyle(.plain)
     }
 
     private func shiftStart(by delta: Int) {

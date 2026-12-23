@@ -49,6 +49,36 @@ struct WeekTimetableGrid: View {
         return result
     }
 
+    private var dayKeys: [String] {
+        dayDates.map { ScheduleEngine.dateKey(from: $0) }
+    }
+
+    private var dailyTotals: [Decimal] {
+        let keys = dayKeys
+        var totals = Array(repeating: Decimal.zero, count: 7)
+        for session in sessions {
+            if let index = keys.firstIndex(of: session.date) {
+                totals[index] += priceFor(session)
+            }
+        }
+        return totals
+    }
+
+    private var dailyLessonCounts: [Int] {
+        let keys = dayKeys
+        var counts = Array(repeating: 0, count: 7)
+        for session in sessions {
+            if let index = keys.firstIndex(of: session.date) {
+                counts[index] += 1
+            }
+        }
+        return counts
+    }
+
+    private var weekTotalAmount: Decimal {
+        dailyTotals.reduce(Decimal.zero) { $0 + $1 }
+    }
+
     var body: some View {
         VStack(spacing: groupSpacing) {
             headerRow
@@ -61,7 +91,85 @@ struct WeekTimetableGrid: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
+
+            if showsPrice {
+                dailyTotalsStrip
+            }
         }
+    }
+
+    // MARK: - Daily & Weekly Totals
+
+    private var dailyTotalsStrip: some View {
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("本周合计")
+                    .font(.system(size: isWide ? 10.5 : 8.8, weight: .bold))
+                    .foregroundStyle(Theme.textSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                Text(ScheduleEngine.yuanText(weekTotalAmount))
+                    .font(.system(size: isWide ? 13.5 : 11.2, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.55)
+            }
+            .padding(.horizontal, isWide ? 10 : 6)
+            .frame(width: isWide ? 78 : 62, alignment: .leading)
+            .frame(maxHeight: .infinity)
+
+            Rectangle()
+                .fill(Theme.gridColumnLine)
+                .frame(width: 1)
+
+            ForEach(0..<7, id: \.self) { index in
+                if index > 0 {
+                    Rectangle()
+                        .fill(Theme.gridColumnLine.opacity(0.55))
+                        .frame(width: 1)
+                        .padding(.vertical, 7)
+                }
+                dayTotalCell(index: index)
+            }
+        }
+        .frame(height: isWide ? 48 : 40)
+        .background(
+            RoundedRectangle(cornerRadius: cardCorner, style: .continuous)
+                .fill(Theme.surface)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: cardCorner, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: cardCorner, style: .continuous)
+                .stroke(Theme.line.opacity(0.6), lineWidth: 1)
+        )
+        .shadow(color: Theme.ink.opacity(0.04), radius: 7, x: 0, y: 3)
+    }
+
+    private func dayTotalCell(index: Int) -> some View {
+        let hasLessons = dailyLessonCounts[index] > 0
+        let isToday = ScheduleEngine.calendar.isDate(dayDates[index], inSameDayAs: Date())
+        return VStack(spacing: 1) {
+            Text("周\(weekdayNames[index])")
+                .font(.system(size: isWide ? 9.8 : 8, weight: .semibold))
+                .foregroundStyle(isToday ? Theme.today : Theme.textSecondary)
+                .lineLimit(1)
+
+            if hasLessons {
+                Text(ScheduleEngine.yuanText(dailyTotals[index]))
+                    .font(.system(size: isWide ? 11.8 : 9.6, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.52)
+                    .padding(.horizontal, 1)
+            } else {
+                Text("—")
+                    .font(.system(size: isWide ? 11.8 : 9.6, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Theme.textSecondary.opacity(0.5))
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     // MARK: - Header
