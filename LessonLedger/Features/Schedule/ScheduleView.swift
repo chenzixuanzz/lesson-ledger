@@ -318,10 +318,12 @@ struct ScheduleView: View {
     // MARK: - Timetable
 
     private func gridHeight(for proxy: GeometryProxy) -> CGFloat {
+        // 底部两层 Dock 共占约 136pt，这里多预留 40pt，
+        // 让「上一周 / 本周 / 下一周」和周合计在不动滚动的情况下也完整可见。
         if isWide {
-            return min(920, max(560, proxy.size.height - 260))
+            return min(920, max(560, proxy.size.height - 300))
         }
-        return max(430, proxy.size.height - 260)
+        return max(430, proxy.size.height - 300)
     }
 
     /// 悬浮在课表底部的液态玻璃 Dock（内容可滚动到其下方透出）。
@@ -381,23 +383,13 @@ struct ScheduleView: View {
             },
             selectingSlots: isFreeSelecting || isRescheduling,
             selectedSlotKeys: selectedFreeSlotKeys,
-            reschedulingSessionID: reschedulingSession?.id
+            reschedulingSessionID: reschedulingSession?.id,
+            onSwipeWeek: { offset in
+                shiftWeek(offset)
+            }
         )
         .frame(height: height)
         .contentShape(Rectangle())
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 24)
-                .onEnded { value in
-                    let horizontal = value.translation.width
-                    let vertical = value.translation.height
-                    guard abs(horizontal) > 55, abs(horizontal) > abs(vertical) * 1.4 else { return }
-                    if horizontal < 0 {
-                        shiftWeek(1)
-                    } else {
-                        shiftWeek(-1)
-                    }
-                }
-        )
     }
 
     private var weekNavigator: some View {

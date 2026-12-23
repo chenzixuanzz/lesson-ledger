@@ -16,6 +16,11 @@ struct WeekTimetableGrid: View {
     var selectingSlots: Bool = false
     var selectedSlotKeys: Set<String> = []
     var reschedulingSessionID: UUID? = nil
+    var onSwipeWeek: (Int) -> Void = { _ in }
+
+    /// 左右滑动时的位移守卫：手指横移超过阈值就记一次“正在滑动”，
+    /// 防止快速滑动被误判成点击空格弹出添加课程菜单。
+    @State private var didDrag = false
 
     private var isWide: Bool { sizeClass == .regular }
     private var axisWidth: CGFloat { isWide ? 58 : 40 }
@@ -97,6 +102,29 @@ struct WeekTimetableGrid: View {
                 dailyTotalsStrip
             }
         }
+        .contentShape(Rectangle())
+        .simultaneousGesture(weekSwipeGesture)
+    }
+
+    /// 左右滑动切换周：横移超过阈值先置“正在滑动”，结束后再按方向回调。
+    private var weekSwipeGesture: some Gesture {
+        DragGesture(minimumDistance: 12)
+            .onChanged { value in
+                if abs(value.translation.width) > 16 {
+                    didDrag = true
+                }
+            }
+            .onEnded { value in
+                let horizontal = value.translation.width
+                let vertical = value.translation.height
+                let isSwipe = abs(horizontal) > 55 && abs(horizontal) > abs(vertical) * 1.4
+                if isSwipe {
+                    onSwipeWeek(horizontal < 0 ? 1 : -1)
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                    didDrag = false
+                }
+            }
     }
 
     // MARK: - Daily & Weekly Totals
@@ -403,7 +431,10 @@ struct WeekTimetableGrid: View {
                     showsPrice: showsPrice,
                     tint: tileTint(for: session, institution: institution),
                     isWide: isWide,
-                    onTap: { onTapSession(session) }
+                    onTap: {
+                        guard !didDrag else { return }
+                        onTapSession(session)
+                    }
                 )
                 .padding(.horizontal, isWide ? 4 : 2)
                 .padding(.vertical, isWide ? 4 : 3)
@@ -420,6 +451,7 @@ struct WeekTimetableGrid: View {
                 }
             } else {
                 Button {
+                    guard !didDrag else { return }
                     onTapEmpty(date, period)
                 } label: {
                     ZStack {
@@ -513,10 +545,6 @@ private struct SessionTile: View {
     var body: some View {
         Button(action: onTap) {
             VStack(spacing: 0) {
-                // 时间条整体下移一点，避免顶部圆角裁到时间文字；上方露出一小条课程色块
-                Color.clear
-                    .frame(height: isWide ? 2.5 : 1.8)
-
                 Text(timeText)
                     .font(.system(size: isWide ? 11 : 8.4, weight: .bold, design: .rounded))
                     .monospacedDigit()
@@ -525,7 +553,7 @@ private struct SessionTile: View {
                     .minimumScaleFactor(0.6)
                     .frame(maxWidth: .infinity)
                     .padding(.top, isWide ? 5 : 3.4)
-                    .padding(.bottom, isWide ? 4 : 2.6)
+                    .padding(.bottom, isWide ? 3.4 : 2.2)
                     .background(Theme.tileTimeHeader)
 
                 VStack(spacing: isWide ? 2.5 : 1.2) {

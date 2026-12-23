@@ -13,8 +13,8 @@ struct RootView: View {
     @State private var slideDirection: Edge = .trailing
 
     /// 主 Dock 悬浮在内容上方，ScheduleView 需要知道它占了多少高度，
-    /// 把自己的按钮栏往上抬，避免被主 Dock 盖住。
-    private let dockBottomInset: CGFloat = 84
+    /// 把自己的按钮栏紧贴主 Dock 上方分层放置，避免两层 Dock 相隔太远、也不遮挡课表内容。
+    private let dockBottomInset: CGFloat = 66
 
     private var tabIndex: Int {
         switch selectedTab {
