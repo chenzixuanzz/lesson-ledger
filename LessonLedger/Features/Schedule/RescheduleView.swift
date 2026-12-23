@@ -6,6 +6,11 @@ private struct RescheduleDurationOption: Identifiable {
     var id: Int { minutes }
 }
 
+private enum RescheduleTimeEdit: String, Identifiable {
+    case start, end
+    var id: String { rawValue }
+}
+
 struct RescheduleView: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
@@ -19,6 +24,7 @@ struct RescheduleView: View {
     @State private var shiftMinutesText: String = "20"
     @State private var showError = false
     @State private var errorMessage = ""
+    @State private var editingTime: RescheduleTimeEdit?
     @FocusState private var shiftFieldFocused: Bool
 
     init(
@@ -248,6 +254,18 @@ struct RescheduleView: View {
         } message: {
             Text(errorMessage)
         }
+        .sheet(item: $editingTime) { kind in
+            TimeEditSheet(
+                title: kind == .start ? "开始时间" : "结束时间",
+                initial: kind == .start ? startTime : endTime
+            ) { newValue in
+                if kind == .start {
+                    startTime = newValue
+                } else {
+                    endTime = newValue
+                }
+            }
+        }
         .onChange(of: startTime) { oldValue, newValue in
             let delta = newValue.timeIntervalSince(oldValue)
             guard delta != 0 else { return }
@@ -343,49 +361,29 @@ struct RescheduleView: View {
             Divider()
                 .overlay(Theme.line)
 
-            HStack {
-                FieldLabel("开始时间")
-                Spacer()
-                DatePicker(
-                    "开始时间",
-                    selection: $startTime,
-                    displayedComponents: .hourAndMinute
-                )
-                .labelsHidden()
-                .environment(\.locale, Locale(identifier: "zh_CN"))
-            }
-
             shiftControlPanel
 
-            HStack {
-                FieldLabel("结束时间")
-                Spacer()
-                DatePicker(
-                    "结束时间",
-                    selection: $endTime,
-                    displayedComponents: .hourAndMinute
-                )
-                .labelsHidden()
-                .environment(\.locale, Locale(identifier: "zh_CN"))
-            }
-
             HStack(spacing: 8) {
-                timeSummaryBox(
+                timeBox(
                     label: "开始",
                     time: ScheduleEngine.timeText(minutes: startMinutes),
                     highlighted: false
-                )
+                ) {
+                    editingTime = .start
+                }
                 Image(systemName: "arrow.right")
                     .font(.system(size: 13, weight: .bold))
                     .foregroundStyle(Theme.accent)
-                timeSummaryBox(
+                timeBox(
                     label: "结束",
                     time: ScheduleEngine.timeText(minutes: endMinutes),
                     highlighted: true
-                )
+                ) {
+                    editingTime = .end
+                }
             }
 
-            Text("改「开始时间」，结束时间会自动跟着移动，时长不变、课时费不变；直接改「结束时间」（比如迟到半小时但按原时间下课），时长和费用会按新时长重新折算。")
+            Text("点击下面「开始」或「结束」大按钮即可修改时间；改开始时间，结束时间会自动跟着移动、时长不变、课时费不变；直接改结束时间（比如迟到半小时但按原时间下课），时长和费用会按新时长重新折算。")
                 .font(.caption)
                 .foregroundStyle(Theme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -464,7 +462,7 @@ struct RescheduleView: View {
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(Theme.textSecondary)
 
-                ForEach([10, 20, 30, 60], id: \.self) { value in
+                ForEach([10, 15, 20, 30], id: \.self) { value in
                     Button {
                         shiftFieldFocused = false
                         shiftMinutesText = "\(value)"
@@ -559,31 +557,45 @@ struct RescheduleView: View {
         )
     }
 
-    private func timeSummaryBox(label: String, time: String, highlighted: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(label)
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(highlighted ? Theme.accentDeep : Theme.textSecondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-            Text(time)
-                .font(.system(size: 22, weight: .bold, design: .rounded))
-                .monospacedDigit()
-                .foregroundStyle(Theme.ink)
-                .lineLimit(1)
-                .minimumScaleFactor(0.72)
+    private func timeBox(
+        label: String,
+        time: String,
+        highlighted: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 4) {
+                    Text(label)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(highlighted ? Theme.accentDeep : Theme.textSecondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                    Image(systemName: "pencil")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(Theme.textSecondary.opacity(0.75))
+                }
+                Text(time)
+                    .font(.system(size: 22, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.72)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(highlighted ? Theme.accentSoft : Theme.paper)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(highlighted ? Theme.accent.opacity(0.35) : Theme.line, lineWidth: 1)
+            )
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(highlighted ? Theme.accentSoft : Theme.paper)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(highlighted ? Theme.accent.opacity(0.35) : Theme.line, lineWidth: 1)
-        )
+        .buttonStyle(.plain)
+        .accessibilityLabel("修改\(label)时间")
     }
 
     private func shiftButton(title: String, icon: String, delta: Int) -> some View {
@@ -813,5 +825,64 @@ struct RescheduleView: View {
         let movedDate = selectedDate
         onMoved(movedDate)
         dismiss()
+    }
+}
+
+/// 点击「开始 / 结束」大按钮后弹出的滚轮时间修改页。
+private struct TimeEditSheet: View {
+    let title: String
+    let initial: Date
+    let onDone: (Date) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var value: Date
+
+    init(title: String, initial: Date, onDone: @escaping (Date) -> Void) {
+        self.title = title
+        self.initial = initial
+        self.onDone = onDone
+        _value = State(initialValue: initial)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text(title)
+                    .font(.headline)
+                    .foregroundStyle(Theme.textPrimary)
+                Spacer()
+                Button("完成") {
+                    onDone(value)
+                    dismiss()
+                }
+                .font(.headline)
+                .foregroundStyle(Theme.accent)
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 20)
+            .padding(.bottom, 8)
+
+            DatePicker(
+                "时间",
+                selection: $value,
+                displayedComponents: .hourAndMinute
+            )
+            .datePickerStyle(.wheel)
+            .labelsHidden()
+            .environment(\.locale, Locale(identifier: "zh_CN"))
+            .padding(.horizontal, 12)
+
+            Text(title == "开始时间"
+                 ? "改开始时间后，结束时间会自动跟着移动、时长不变。"
+                 : "直接改结束时间，时长和课时费会按新时长重新折算。")
+                .font(.caption)
+                .foregroundStyle(Theme.textSecondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 24)
+                .padding(.bottom, 16)
+        }
+        .background(Theme.paper)
+        .presentationDetents([.height(350)])
+        .presentationDragIndicator(.visible)
     }
 }
