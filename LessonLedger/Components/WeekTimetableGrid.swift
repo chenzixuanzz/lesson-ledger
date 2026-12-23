@@ -15,6 +15,7 @@ struct WeekTimetableGrid: View {
     var onTapEmpty: (Date, PeriodSlot) -> Void = { _, _ in }
     var selectingSlots: Bool = false
     var selectedSlotKeys: Set<String> = []
+    var reschedulingSessionID: UUID? = nil
 
     private var isWide: Bool { sizeClass == .regular }
     private var axisWidth: CGFloat { isWide ? 58 : 40 }
@@ -394,6 +395,7 @@ struct WeekTimetableGrid: View {
 
             if let session = matches.first {
                 let institution = session.institutionID.flatMap { institutionMap[$0] }
+                let isRescheduleOrigin = selectingSlots && session.id == reschedulingSessionID
                 SessionTile(
                     session: session,
                     roomName: roomText(session: session, institution: institution),
@@ -405,6 +407,17 @@ struct WeekTimetableGrid: View {
                 )
                 .padding(.horizontal, isWide ? 4 : 2)
                 .padding(.vertical, isWide ? 4 : 3)
+                .overlay {
+                    if isRescheduleOrigin {
+                        RoundedRectangle(cornerRadius: tileCorner, style: .continuous)
+                            .stroke(
+                                Theme.accent,
+                                style: StrokeStyle(lineWidth: 2, dash: [5, 3])
+                            )
+                            .padding(2)
+                            .allowsHitTesting(false)
+                    }
+                }
             } else {
                 Button {
                     onTapEmpty(date, period)

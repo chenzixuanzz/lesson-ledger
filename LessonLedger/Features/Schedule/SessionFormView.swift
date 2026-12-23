@@ -258,23 +258,11 @@ struct SessionFormView: View {
 
     private var lessonCard: some View {
         FormCard("学生与课时费") {
-            HStack {
-                Text("学生")
-                    .font(.subheadline)
-                    .foregroundStyle(Theme.textPrimary)
-                Spacer()
-                Picker("学生", selection: Binding<UUID?>(
-                    get: { studentID },
-                    set: { newID in selectStudent(newID) }
-                )) {
-                    ForEach(store.allStudents) { student in
-                        Text(studentOptionTitle(student)).tag(Optional(student.id))
-                    }
-                    Text("＋ 新增学生").tag(Optional<UUID>.none)
+            VStack(alignment: .leading, spacing: 9) {
+                FieldLabel("学生")
+                StudentPickerList(studentID: $studentID) { newID in
+                    selectStudent(newID)
                 }
-                .pickerStyle(.menu)
-                .labelsHidden()
-                .tint(Theme.textPrimary)
             }
 
             if let selectedStudent {
@@ -460,11 +448,6 @@ struct SessionFormView: View {
             return "挂靠「\(institution.name)」 · \(institution.payday.title)发薪 · 机构统一结算"
         }
         return "独立学生（不挂靠机构） · 家长直接结算 · \(student.effectivePayday.title)发薪"
-    }
-
-    private func studentOptionTitle(_ student: Student) -> String {
-        let scope = student.institutionID.flatMap { store.institution(for: $0)?.name } ?? "独立"
-        return "\(student.displayName) · \(ScheduleEngine.currency(student.pricePerLesson))/小时 · \(scope)"
     }
 
     private var manageCard: some View {

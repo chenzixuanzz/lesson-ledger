@@ -141,12 +141,15 @@ struct ScheduleView: View {
                                 )
                                 .padding(.top, 16)
 
+                                Spacer(minLength: 0)
+
                                 actionRow
                                     .padding(.top, 4)
                             } else {
                                 timetableArea(height: gridHeight(for: proxy))
                                 weekNavigator
                                 summaryLine
+                                Spacer(minLength: 0)
                                 if isRescheduling {
                                     rescheduleSelectionBar
                                 } else if isFreeSelecting {
@@ -161,6 +164,7 @@ struct ScheduleView: View {
                         .padding(.bottom, 14)
                         .frame(maxWidth: 1120)
                         .frame(maxWidth: .infinity)
+                        .frame(minHeight: proxy.size.height, alignment: .top)
                     }
                     .scrollIndicators(.hidden)
                     .scrollBounceBehavior(.basedOnSize)
@@ -323,9 +327,9 @@ struct ScheduleView: View {
 
     private func gridHeight(for proxy: GeometryProxy) -> CGFloat {
         if isWide {
-            return min(820, max(520, proxy.size.height - 280))
+            return min(920, max(560, proxy.size.height - 230))
         }
-        return max(400, proxy.size.height - 280)
+        return max(470, proxy.size.height - 230)
     }
 
     private func timetableArea(height: CGFloat) -> some View {
@@ -341,7 +345,14 @@ struct ScheduleView: View {
                 store.price(for: session)
             },
             onTapSession: { session in
-                guard !isFreeSelecting, !isRescheduling else { return }
+                if isRescheduling {
+                    // 调课模式：点这节课原来的格子也可以进入修改页（时间不变，只调开始/结束）。
+                    if let target = reschedulingSession, target.id == session.id {
+                        rescheduleFromOriginalCell(session)
+                    }
+                    return
+                }
+                guard !isFreeSelecting else { return }
                 hideAddChoice()
                 actionSession = session
                 withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
@@ -361,7 +372,8 @@ struct ScheduleView: View {
                 }
             },
             selectingSlots: isFreeSelecting || isRescheduling,
-            selectedSlotKeys: selectedFreeSlotKeys
+            selectedSlotKeys: selectedFreeSlotKeys,
+            reschedulingSessionID: reschedulingSession?.id
         )
         .frame(height: height)
         .contentShape(Rectangle())
@@ -466,7 +478,7 @@ struct ScheduleView: View {
                     .font(.system(size: 10.5, weight: .bold))
                     .foregroundStyle(Theme.accent)
 
-                Text("调课：点空白格选新时间，可左右滑周")
+                Text("调课：点空白格或这节课原位置，可左右滑周")
                     .font(.system(size: 11.5, weight: .bold, design: .rounded))
                     .foregroundStyle(Theme.ink.opacity(0.90))
                     .lineLimit(1)
@@ -568,14 +580,18 @@ struct ScheduleView: View {
             )
             .shadow(color: Theme.ink.opacity(0.18), radius: 8, x: 0, y: 4)
         }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .liquidGlassSurface(cornerRadius: 24)
+        .shadow(color: Theme.ink.opacity(0.10), radius: 14, x: 0, y: 6)
         .padding(.top, 2)
     }
 
     private var rescheduleBarTitle: String {
         if let name = reschedulingSession?.studentName, !name.isEmpty {
-            return "点空白格 · 给「\(name)」调课"
+            return "点空白格或原格子 · 给「\(name)」调课"
         }
-        return "请点一个空白格作为新时间"
+        return "请点一个空白格或原格子作为新位置"
     }
 
     private var freeSelectionBar: some View {
@@ -627,6 +643,10 @@ struct ScheduleView: View {
             .buttonStyle(.plain)
             .disabled(selectedFreeSlots.isEmpty)
         }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .liquidGlassSurface(cornerRadius: 24)
+        .shadow(color: Theme.ink.opacity(0.10), radius: 14, x: 0, y: 6)
         .padding(.top, 2)
     }
 
@@ -647,7 +667,11 @@ struct ScheduleView: View {
                 showBackup = true
             }
         }
-        .padding(.top, 2)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .liquidGlassSurface(cornerRadius: 26)
+        .shadow(color: Theme.ink.opacity(0.10), radius: 14, x: 0, y: 6)
+        .padding(.top, 4)
     }
 
     private func actionButton(
@@ -788,6 +812,15 @@ struct ScheduleView: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
             rescheduleTarget = target
         }
+    }
+
+    /// 调课模式下点这节课原来的格子：带入它当前的日期和所在时段，进入时间修改页。
+    private func rescheduleFromOriginalCell(_ session: CourseSession) {
+        let date = ScheduleEngine.date(fromKey: session.date) ?? anchorDate
+        guard let period = store.data.periods.first(where: { $0.id == session.periodID })
+            ?? store.data.periods.first
+        else { return }
+        chooseRescheduleTarget(date: date, period: period)
     }
 
     private func cancelRescheduleSelection() {
@@ -1141,7 +1174,7 @@ private struct SessionActionOverlay: View {
                 icon: "clock.arrow.circlepath",
                 title: "调课",
                 badge: "选格子挪课",
-                subtitle: "进入课表，直接在表格上点一个空白格作为新时间（可左右滑周），再在弹出的页面里调几小时、几点到几点；只改这一节。",
+                subtitle: "进入课表，点一个空白格作为新时间，或点这节课原来的格子只调时间（可左右滑周），再在弹出的页面里调几小时、几点到几点；改开始时间时结束时间自动跟随，也可以直接改结束时间；只改这一节。",
                 highlighted: true,
                 action: onReschedule
             )

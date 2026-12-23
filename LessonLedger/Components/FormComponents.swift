@@ -145,3 +145,128 @@ struct SelectionPill: View {
         .buttonStyle(.plain)
     }
 }
+
+/// 「学生」标签下方单独一行的勾选列表：顶部是「添加新学生」，下面是已有学生。
+struct StudentPickerList: View {
+    @EnvironmentObject private var store: AppStore
+    @Binding var studentID: UUID?
+    let onSelect: (UUID?) -> Void
+
+    var body: some View {
+        VStack(spacing: 8) {
+            addNewRow
+            ForEach(store.allStudents) { student in
+                studentRow(student)
+            }
+        }
+    }
+
+    private var addNewRow: some View {
+        let selected = studentID == nil
+        return Button {
+            onSelect(nil)
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: selected ? "largecircle.fill.circle" : "circle")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(selected ? Theme.ink : Theme.textSecondary.opacity(0.45))
+                Text("＋ 添加新学生")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(selected ? Theme.ink : Theme.textPrimary)
+                Spacer(minLength: 6)
+            }
+            .padding(.horizontal, 13)
+            .padding(.vertical, 11)
+            .background(
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .fill(selected ? Theme.accentWarmSurface : Theme.paper)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .stroke(selected ? Theme.accentWarmLine : Theme.line, lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("添加新学生")
+    }
+
+    private func studentRow(_ student: Student) -> some View {
+        let selected = studentID == student.id
+        return Button {
+            onSelect(student.id)
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(selected ? Theme.ink : Theme.textSecondary.opacity(0.45))
+                Text(title(for: student))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Spacer(minLength: 8)
+                Text("\(ScheduleEngine.currency(student.pricePerLesson)) / 小时")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.textSecondary)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            .padding(.horizontal, 13)
+            .padding(.vertical, 11)
+            .background(
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .fill(selected ? Theme.accentWarmSurface : Theme.paper)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .stroke(selected ? Theme.accentWarmLine : Theme.line, lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("选择学生 \(student.name)")
+    }
+
+    private func title(for student: Student) -> String {
+        var text = student.name
+        if let grade = student.grade?.trimmingCharacters(in: .whitespacesAndNewlines), !grade.isEmpty {
+            text += "（\(grade)）"
+        }
+        return text
+    }
+}
+
+/// iOS 26+ 液态玻璃背景，低版本退化为毛玻璃材质。
+struct LiquidGlassSurface: ViewModifier {
+    var cornerRadius: CGFloat
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content
+                .background {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .fill(.ultraThinMaterial)
+                }
+                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .stroke(Color.white.opacity(0.30), lineWidth: 1)
+                }
+        } else {
+            content
+                .background {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .fill(.ultraThinMaterial)
+                }
+                .overlay {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .stroke(Color.white.opacity(0.30), lineWidth: 1)
+                }
+        }
+    }
+}
+
+extension View {
+    func liquidGlassSurface(cornerRadius: CGFloat) -> some View {
+        modifier(LiquidGlassSurface(cornerRadius: cornerRadius))
+    }
+}
