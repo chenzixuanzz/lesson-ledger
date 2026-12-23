@@ -310,7 +310,7 @@ struct MoreView: View {
                 .overlay(Theme.line)
 
             aboutRow(label: "版本号", value: versionText)
-            aboutRow(label: "开发者", value: "陈子轩 · 独立开发")
+            aboutRow(label: "开发者", value: "陈梓轩 · 独立开发")
             aboutRow(label: "开发时间", value: "2026 年 12 月")
             aboutRow(label: "更新时间", value: "2026 年 12 月 23 日")
             aboutRow(label: "数据存储", value: "保存在本机，可选用 iCloud 云盘备份")
