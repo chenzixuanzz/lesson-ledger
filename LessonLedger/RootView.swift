@@ -1,5 +1,6 @@
 import SwiftUI
 
+// 触发云端重新构建（构建取消机制已移除，本轮推送只作为构建触发点）。
 enum AppTab: Hashable {
     case schedule
     case institutions
