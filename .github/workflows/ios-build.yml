@@ -9,9 +9,9 @@ on:
   pull_request:
   workflow_dispatch:
 
-concurrency:
-  group: ios-build-${{ github.ref }}
-  cancel-in-progress: true
+# 注意：故意不用 cancel-in-progress。免费仓库构建排队很久，
+# 自动取消会让“排队中的构建被新提交顶掉”变成很难理解的“已取消”，
+# 保留每个构建排队，让最新的提交总能跑完出包。
 
 jobs:
   build:
