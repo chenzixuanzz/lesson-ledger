@@ -179,6 +179,9 @@ struct AppData: Codable {
     var scheduleShowsPrice: Bool
     /// 计费口径版本：1 = 旧版按「元 / 节」填写；2 = 按「元 / 小时」填写，再按每节实际时长折算节价。
     var pricingVersion: Int
+    /// 最近一次重新签名（Sideloadly 安装）的时间。免费开发者签名 7 天到期，
+    /// 「更多」页的签名倒计时以它为起点；由用户在每次续签完成后点“我已重新签名”重置。
+    var lastSignedAt: Date?
 
     static let currentPricingVersion = 2
 
@@ -210,7 +213,8 @@ struct AppData: Codable {
         sessions: [CourseSession],
         isSampleData: Bool,
         scheduleShowsPrice: Bool = false,
-        pricingVersion: Int = AppData.currentPricingVersion
+        pricingVersion: Int = AppData.currentPricingVersion,
+        lastSignedAt: Date? = nil
     ) {
         let resolvedTimetables: [Timetable]
         if timetables.isEmpty {
@@ -238,6 +242,7 @@ struct AppData: Codable {
         self.isSampleData = isSampleData
         self.scheduleShowsPrice = scheduleShowsPrice
         self.pricingVersion = pricingVersion
+        self.lastSignedAt = lastSignedAt
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -254,6 +259,7 @@ struct AppData: Codable {
         case semesterName
         case semesterStart
         case totalWeeks
+        case lastSignedAt
     }
 
     init(from decoder: Decoder) throws {
@@ -313,6 +319,7 @@ struct AppData: Codable {
         self.isSampleData = decodedSample
         self.scheduleShowsPrice = try container.decodeIfPresent(Bool.self, forKey: .scheduleShowsPrice) ?? false
         self.pricingVersion = try container.decodeIfPresent(Int.self, forKey: .pricingVersion) ?? 1
+        self.lastSignedAt = try container.decodeIfPresent(Date.self, forKey: .lastSignedAt)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -327,6 +334,7 @@ struct AppData: Codable {
         try container.encode(isSampleData, forKey: .isSampleData)
         try container.encode(scheduleShowsPrice, forKey: .scheduleShowsPrice)
         try container.encode(pricingVersion, forKey: .pricingVersion)
+        try container.encodeIfPresent(lastSignedAt, forKey: .lastSignedAt)
         // 兼容旧版 App 的读取逻辑。
         try container.encode(active.name, forKey: .semesterName)
         try container.encode(active.startDate, forKey: .semesterStart)

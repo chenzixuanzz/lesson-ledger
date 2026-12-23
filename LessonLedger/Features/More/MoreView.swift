@@ -37,6 +37,9 @@ struct MoreView: View {
                             .padding(.horizontal, 4)
                             .padding(.top, 2)
 
+                        sectionLabel("签名与续期")
+                        signatureCard
+
                         sectionLabel("关于本软件")
                         aboutCard
                     }
@@ -272,6 +275,124 @@ struct MoreView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("课时费结算")
+    }
+
+    // MARK: - Signature countdown (free developer signing expires in 7 days)
+
+    /// 免费开发者签名有效期 7 天（604800 秒）。
+    private let signatureWindow: TimeInterval = 7 * 24 * 60 * 60
+
+    private func signatureRemaining(now: Date) -> TimeInterval? {
+        guard let signedAt = store.data.lastSignedAt else { return nil }
+        let remaining = signatureWindow - now.timeIntervalSince(signedAt)
+        return remaining
+    }
+
+    private var signatureCard: some View {
+        TimelineView(.periodic(from: .now, by: 60)) { context in
+            let now = context.date
+            let remaining = signatureRemaining(now: now)
+
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 12) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(remaining == nil ? Theme.surfaceMuted : signatureTint(remaining: remaining ?? 0).opacity(0.14))
+                        Image(systemName: "signature")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(remaining == nil ? Theme.ink : signatureTint(remaining: remaining ?? 0))
+                    }
+                    .frame(width: 42, height: 42)
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("签名倒计时")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(Theme.ink)
+                        if let remaining {
+                            Text(signatureStatusText(remaining: remaining))
+                                .font(.system(size: 13, weight: .bold, design: .rounded))
+                                .monospacedDigit()
+                                .foregroundStyle(signatureTint(remaining: remaining))
+                        } else {
+                            Text("尚未开始计时")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(Theme.textSecondary)
+                        }
+                    }
+
+                    Spacer(minLength: 0)
+                }
+
+                if let remaining {
+                    GeometryReader { geometry in
+                        ZStack(alignment: .leading) {
+                            Capsule()
+                                .fill(Theme.line.opacity(0.55))
+                            Capsule()
+                                .fill(signatureTint(remaining: remaining))
+                                .frame(width: max(8, geometry.size.width * CGFloat(max(0, min(1, remaining / signatureWindow)))))
+                        }
+                    }
+                    .frame(height: 7)
+                }
+
+                Text("免费开发者签名每 7 天到期一次；到期前把 iPhone 用数据线连电脑，用 Sideloadly 重新安装本 App 即可续 7 天，学生、课程与结算数据都不会丢失。")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Theme.textSecondary)
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Button {
+                    store.markSignedNow()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 12.5, weight: .bold))
+                        Text("我已重新签名，重新计时 7 天")
+                            .font(.system(size: 13.5, weight: .bold))
+                    }
+                    .foregroundStyle(Color.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 11)
+                    .background(
+                        Capsule()
+                            .fill(Theme.ink)
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("我已重新签名，重新计时 7 天")
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(Theme.surface)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .stroke(Theme.line, lineWidth: 1)
+            )
+            .shadow(color: Theme.shadow, radius: 12, x: 0, y: 5)
+        }
+    }
+
+    private func signatureStatusText(remaining: TimeInterval) -> String {
+        let clamped = max(0, remaining)
+        let days = Int(clamped / 86400)
+        let hours = Int((clamped.truncatingRemainder(dividingBy: 86400)) / 3600)
+        if clamped <= 0 {
+            return "签名已到期，请连接电脑重新签名安装"
+        }
+        if days > 0 {
+            return "剩余 \(days) 天 \(hours) 小时"
+        }
+        return "剩余不足 1 天（\(hours) 小时 \(Int((clamped.truncatingRemainder(dividingBy: 3600)) / 60)) 分钟）"
+    }
+
+    private func signatureTint(remaining: TimeInterval) -> Color {
+        if remaining <= 86400 { return Theme.danger }
+        if remaining <= 2 * 86400 { return Color(hex: "#F5A623") }
+        return Color(hex: "#2E9E5B")
     }
 
     // MARK: - About

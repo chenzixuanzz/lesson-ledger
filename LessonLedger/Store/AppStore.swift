@@ -884,6 +884,13 @@ final class AppStore: ObservableObject {
         commit(next)
     }
 
+    /// 用户续签（Sideloadly 重新安装）完成后点一下，签名倒计时从此刻重新计算 7 天。
+    func markSignedNow() {
+        var next = data
+        next.lastSignedAt = Date()
+        commit(next)
+    }
+
     // MARK: - Timetables
 
     private func normalizedSession(_ session: CourseSession, using source: AppData) -> CourseSession {
