@@ -50,23 +50,17 @@ struct RootView: View {
     }
 
     private var tabBar: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 4) {
             tabButton(.schedule, title: "课表", icon: "calendar")
             tabButton(.institutions, title: "机构", icon: "house")
             tabButton(.more, title: "更多", icon: "ellipsis")
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 6)
-        .padding(.bottom, 4)
-        .background(
-            Theme.surface.opacity(0.97)
-                .overlay(alignment: .top) {
-                    Rectangle()
-                        .fill(Theme.line)
-                        .frame(height: 1)
-                }
-                .ignoresSafeArea(edges: .bottom)
-        )
+        .padding(.horizontal, 14)
+        .padding(.vertical, 7)
+        .liquidGlassSurface(cornerRadius: 30)
+        .shadow(color: Theme.ink.opacity(0.12), radius: 16, x: 0, y: 8)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 10)
     }
 
     private func tabButton(_ tab: AppTab, title: String, icon: String) -> some View {

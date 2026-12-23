@@ -140,35 +140,25 @@ struct ScheduleView: View {
                                     action: onOpenInstitutions
                                 )
                                 .padding(.top, 16)
-
-                                Spacer(minLength: 0)
-
-                                actionRow
-                                    .padding(.top, 4)
                             } else {
                                 timetableArea(height: gridHeight(for: proxy))
                                 weekNavigator
                                 summaryLine
-                                Spacer(minLength: 0)
-                                if isRescheduling {
-                                    rescheduleSelectionBar
-                                } else if isFreeSelecting {
-                                    freeSelectionBar
-                                } else {
-                                    actionRow
-                                }
                             }
                         }
                         .padding(.horizontal, isWide ? 24 : 10)
                         .padding(.top, 4)
-                        .padding(.bottom, 14)
+                        .padding(.bottom, 122)
                         .frame(maxWidth: 1120)
                         .frame(maxWidth: .infinity)
-                        .frame(minHeight: proxy.size.height, alignment: .top)
                     }
                     .scrollIndicators(.hidden)
                     .scrollBounceBehavior(.basedOnSize)
                 }
+
+                bottomDock
+                    .zIndex(10)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
 
                 if showAddChoice {
                     addChoiceOverlay
@@ -327,9 +317,25 @@ struct ScheduleView: View {
 
     private func gridHeight(for proxy: GeometryProxy) -> CGFloat {
         if isWide {
-            return min(920, max(560, proxy.size.height - 230))
+            return min(920, max(560, proxy.size.height - 260))
         }
-        return max(470, proxy.size.height - 230)
+        return max(430, proxy.size.height - 260)
+    }
+
+    /// 悬浮在课表底部的液态玻璃 Dock（内容可滚动到其下方透出）。
+    @ViewBuilder
+    private var bottomDock: some View {
+        Group {
+            if isRescheduling {
+                rescheduleSelectionBar
+            } else if isFreeSelecting {
+                freeSelectionBar
+            } else {
+                actionRow
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.bottom, 8)
     }
 
     private func timetableArea(height: CGFloat) -> some View {
@@ -583,8 +589,7 @@ struct ScheduleView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .liquidGlassSurface(cornerRadius: 24)
-        .shadow(color: Theme.ink.opacity(0.10), radius: 14, x: 0, y: 6)
-        .padding(.top, 2)
+        .shadow(color: Theme.ink.opacity(0.12), radius: 14, x: 0, y: 6)
     }
 
     private var rescheduleBarTitle: String {
@@ -646,14 +651,13 @@ struct ScheduleView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .liquidGlassSurface(cornerRadius: 24)
-        .shadow(color: Theme.ink.opacity(0.10), radius: 14, x: 0, y: 6)
-        .padding(.top, 2)
+        .shadow(color: Theme.ink.opacity(0.12), radius: 14, x: 0, y: 6)
     }
 
     // MARK: - Bottom actions
 
     private var actionRow: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             actionButton(icon: "plus", title: "添加课程", isPrimary: true) {
                 presentAddChoice()
             }
@@ -667,11 +671,10 @@ struct ScheduleView: View {
                 showBackup = true
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .liquidGlassSurface(cornerRadius: 26)
-        .shadow(color: Theme.ink.opacity(0.10), radius: 14, x: 0, y: 6)
-        .padding(.top, 4)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .liquidGlassSurface(cornerRadius: 28)
+        .shadow(color: Theme.ink.opacity(0.14), radius: 16, x: 0, y: 8)
     }
 
     private func actionButton(
@@ -683,34 +686,26 @@ struct ScheduleView: View {
         Button(action: action) {
             VStack(spacing: 5) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(isPrimary ? Theme.accent : Theme.surfaceMuted)
+                    if isPrimary {
+                        Circle()
+                            .fill(Theme.accent)
+                            .shadow(color: Theme.accent.opacity(0.35), radius: 6, x: 0, y: 3)
+                    }
                     Image(systemName: icon)
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(isPrimary ? Color.white : Theme.ink)
                 }
-                .frame(width: 36, height: 36)
-                .shadow(color: isPrimary ? Theme.accent.opacity(0.25) : Color.clear, radius: 5, x: 0, y: 3)
+                .frame(width: 40, height: 40)
 
                 Text(title)
-                    .font(.system(size: 11.5, weight: .bold))
+                    .font(.system(size: 11, weight: .bold))
                     .foregroundStyle(Theme.ink)
                     .lineLimit(1)
                     .minimumScaleFactor(0.78)
             }
             .frame(maxWidth: .infinity)
-            .padding(.top, 9)
-            .padding(.bottom, 8)
-            .padding(.horizontal, 2)
-            .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(isPrimary ? Theme.accentWarmSurface : Theme.surface)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(isPrimary ? Theme.accentWarmLine : Theme.line, lineWidth: 1)
-            )
-            .shadow(color: Theme.ink.opacity(0.04), radius: 6, x: 0, y: 3)
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)
