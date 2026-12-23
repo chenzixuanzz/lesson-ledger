@@ -10,6 +10,16 @@ enum CloudSyncState: Equatable {
     case error(String)
 }
 
+/// 机构卡片里每位学生的排课统计：课次、总时长与总价。
+struct StudentLessonStat: Identifiable {
+    let student: Student
+    let lessonCount: Int
+    let totalMinutes: Int
+    let totalPrice: Decimal
+
+    var id: UUID { student.id }
+}
+
 final class AppStore: ObservableObject {
     @Published private(set) var data: AppData
     @Published private(set) var syncState: CloudSyncState = .localOnly
@@ -665,6 +675,39 @@ final class AppStore: ObservableObject {
 
     func sessionCount(for institutionID: UUID) -> Int {
         data.sessions.filter { $0.institutionID == institutionID }.count
+    }
+
+    /// 机构下每位学生的课次、总时长与总价，用于机构卡片上的学生明细。
+    /// 总价按该学生自己的每小时单价逐节折算（单节改价以改价为准），与结算页口径一致。
+    func lessonStats(for institutionID: UUID) -> [StudentLessonStat] {
+        let roster = students(for: institutionID)
+        return roster.map { student in
+            let mine = data.sessions.filter { session in
+                guard session.institutionID == institutionID else { return false }
+                if let studentID = session.studentID {
+                    return studentID == student.id
+                }
+                // 旧数据没有 studentID 时按姓名归到同名学生名下。
+                return session.studentName == student.name
+            }
+            let totalMinutes = mine.reduce(0) { $0 + max(0, $1.endMinutes - $1.startMinutes) }
+            let totalPrice = mine.reduce(Decimal.zero) { total, session in
+                if let customPrice = session.customPrice {
+                    return total + customPrice
+                }
+                return total + ScheduleEngine.sessionPrice(
+                    hourlyRate: student.pricePerLesson,
+                    startMinutes: session.startMinutes,
+                    endMinutes: session.endMinutes
+                )
+            }
+            return StudentLessonStat(
+                student: student,
+                lessonCount: mine.count,
+                totalMinutes: totalMinutes,
+                totalPrice: totalPrice
+            )
+        }
     }
 
     func batchCount(for batchID: UUID) -> Int {

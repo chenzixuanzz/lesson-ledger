@@ -4,6 +4,7 @@ private struct InstitutionCard: View {
     let institution: Institution
     let sessionCount: Int
     let students: [Student]
+    let stats: [StudentLessonStat]
     let action: () -> Void
 
     private var color: Color {
@@ -21,18 +22,71 @@ private struct InstitutionCard: View {
         return "\(ScheduleEngine.currency(minPrice))–\(ScheduleEngine.currency(maxPrice))"
     }
 
-    private var studentSummary: String {
-        if students.isEmpty {
-            return "还没有学生，点击添加学生并填写各自的每小时单价"
+    /// 每位学生的明细：几节课、合计多少小时、每小时单价、该学生总价。
+    private var studentDetailList: some View {
+        if stats.isEmpty {
+            return AnyView(
+                Text("还没有学生，点击添加学生并填写各自的每小时单价")
+                    .font(.caption)
+                    .foregroundStyle(Theme.accent)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(Theme.paper)
+                    )
+            )
         }
-        let parts = students.prefix(4).map { student in
-            "\(student.name) \(ScheduleEngine.currency(student.pricePerLesson)) / 小时"
-        }
-        var text = parts.joined(separator: " · ")
-        if students.count > 4 {
-            text += " 等 \(students.count) 位"
-        }
-        return text
+        return AnyView(
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(stats.enumerated()), id: \.element.id) { index, stat in
+                    if index > 0 {
+                        Rectangle()
+                            .fill(Theme.line.opacity(0.45))
+                            .frame(height: 1)
+                    }
+                    HStack(alignment: .center, spacing: 8) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(stat.student.name)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(Theme.textPrimary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                            Text("\(stat.lessonCount) 节 · \(ScheduleEngine.durationText(startMinutes: 0, endMinutes: stat.totalMinutes))")
+                                .font(.caption2)
+                                .foregroundStyle(Theme.textSecondary)
+                                .monospacedDigit()
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                        }
+                        Spacer(minLength: 8)
+                        VStack(alignment: .trailing, spacing: 2) {
+                            Text("\(ScheduleEngine.currency(stat.student.pricePerLesson)) / 小时")
+                                .font(.caption2)
+                                .foregroundStyle(Theme.textSecondary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                            Text("合计 \(ScheduleEngine.currency(stat.totalPrice))")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(Theme.ink)
+                                .monospacedDigit()
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                        }
+                    }
+                    .padding(.vertical, 7)
+                }
+            }
+            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Theme.paper)
+            )
+        )
     }
 
     var body: some View {
@@ -70,18 +124,7 @@ private struct InstitutionCard: View {
                         .minimumScaleFactor(0.8)
                 }
 
-                Text(studentSummary)
-                    .font(.caption)
-                    .foregroundStyle(students.isEmpty ? Theme.accent : Theme.textSecondary)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(Theme.paper)
-                    )
+                studentDetailList
 
                 Rectangle()
                     .fill(Theme.line)
@@ -296,7 +339,8 @@ struct InstitutionsView: View {
                                         InstitutionCard(
                                             institution: institution,
                                             sessionCount: store.sessionCount(for: institution.id),
-                                            students: store.students(for: institution.id)
+                                            students: store.students(for: institution.id),
+                                            stats: store.lessonStats(for: institution.id)
                                         ) {
                                             editingInstitution = institution
                                         }
