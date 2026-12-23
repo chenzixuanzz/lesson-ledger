@@ -9,12 +9,15 @@ enum AppTab: Hashable {
 struct RootView: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var selectedTab: AppTab = .schedule
     @State private var slideDirection: Edge = .trailing
 
     /// 主 Dock 悬浮在内容上方，ScheduleView 需要知道它占了多少高度，
     /// 把自己的按钮栏紧贴主 Dock 上方分层放置，避免两层 Dock 相隔太远、也不遮挡课表内容。
-    private let dockBottomInset: CGFloat = 66
+    /// 在 iPhone Duo 内屏展开（regular 宽度）时 Dock 竖排到右侧，底部不再占位。
+    private var isWide: Bool { sizeClass == .regular }
+    private var dockBottomInset: CGFloat { isWide ? 0 : 66 }
 
     private var tabIndex: Int {
         switch selectedTab {
@@ -43,10 +46,18 @@ struct RootView: View {
             }
             .clipped()
         }
-        .overlay(alignment: .bottom) {
-            tabBar
-                .padding(.horizontal, 16)
-                .padding(.bottom, 10)
+        .overlay(alignment: isWide ? .trailing : .bottom) {
+            Group {
+                if isWide {
+                    sideTabBar
+                        .padding(.trailing, 12)
+                        .padding(.vertical, 12)
+                } else {
+                    tabBar
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 10)
+                }
+            }
         }
         .onAppear {
             store.syncNow()
@@ -93,6 +104,63 @@ struct RootView: View {
         .shadow(color: Theme.ink.opacity(0.12), radius: 16, x: 0, y: 8)
         .gesture(dockSwipeGesture)
         .accessibilityLabel("底部导航，左右滑动可切换页面")
+    }
+
+    /// iPhone Duo 内屏展开（regular 宽度）时的右侧竖排 Dock：
+    /// 液态玻璃胶囊竖立在屏幕右侧，图标 + 文字竖排，内容（课表）铺满左侧。
+    private var sideTabBar: some View {
+        VStack(spacing: 6) {
+            sideTabButton(.schedule, title: "课表", icon: "calendar")
+            sideTabButton(.institutions, title: "机构", icon: "house")
+            sideTabButton(.more, title: "更多", icon: "ellipsis")
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 14)
+        .liquidGlassSurface(cornerRadius: 34)
+        .shadow(color: Theme.ink.opacity(0.12), radius: 16, x: 0, y: 8)
+        .gesture(sideDockSwipeGesture)
+        .accessibilityLabel("右侧导航，上下滑动可切换页面")
+    }
+
+    /// 右侧竖排 Dock 上上下滑动切换课表 / 机构 / 更多。
+    private var sideDockSwipeGesture: some Gesture {
+        DragGesture(minimumDistance: 22)
+            .onEnded { value in
+                let horizontal = value.translation.width
+                let vertical = value.translation.height
+                guard abs(vertical) > 44, abs(vertical) > abs(horizontal) * 1.3 else { return }
+                if vertical < 0 {
+                    switchToTab(tabIndex + 1)
+                } else {
+                    switchToTab(tabIndex - 1)
+                }
+            }
+    }
+
+    private func sideTabButton(_ tab: AppTab, title: String, icon: String) -> some View {
+        let isSelected = selectedTab == tab
+        return Button {
+            switchToTab(tab)
+        } label: {
+            VStack(spacing: 3) {
+                ZStack {
+                    Capsule()
+                        .fill(isSelected ? Theme.ink : Color.clear)
+                        .frame(width: 46, height: 26)
+                    Image(systemName: icon)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(isSelected ? Color.white : Color(hex: "#8B958F"))
+                }
+                Text(title)
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundStyle(isSelected ? Theme.ink : Color(hex: "#8B958F"))
+            }
+            .frame(width: 58)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
     }
 
     /// 在 Dock 玻璃上左右滑动即可切换课表 / 机构 / 更多，滑动方向决定内容滑入方向。
