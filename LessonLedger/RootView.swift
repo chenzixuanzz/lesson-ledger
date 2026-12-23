@@ -12,6 +12,7 @@ struct RootView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var selectedTab: AppTab = .schedule
     @State private var slideDirection: Edge = .trailing
+    @State private var showSignatureWarning = false
 
     /// 主 Dock 悬浮在内容上方，ScheduleView 需要知道它占了多少高度，
     /// 把自己的按钮栏紧贴主 Dock 上方分层放置，避免两层 Dock 相隔太远、也不遮挡课表内容。
@@ -61,11 +62,27 @@ struct RootView: View {
         }
         .onAppear {
             store.syncNow()
+            checkSignatureDeadline()
         }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active {
                 store.syncNow()
+                checkSignatureDeadline()
             }
+        }
+        .fullScreenCover(isPresented: $showSignatureWarning) {
+            SignatureWarningView {
+                showSignatureWarning = false
+            }
+        }
+    }
+
+    /// 签名倒计时剩余不足 24 小时（或已过期）时，进入 App 前弹出提醒，防止出门后才发现用不了。
+    private func checkSignatureDeadline() {
+        guard let signedAt = store.data.lastSignedAt else { return }
+        let remaining = 7 * 24 * 60 * 60 - Date().timeIntervalSince(signedAt)
+        if remaining <= 24 * 60 * 60 {
+            showSignatureWarning = true
         }
     }
 
@@ -225,5 +242,96 @@ struct RootView: View {
         .buttonStyle(.plain)
         .accessibilityLabel(title)
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+    }
+}
+
+/// 签名剩余不足 24 小时（或已过期）时，进入 App 前弹出的全屏提醒。
+/// 防止忘记续签，出门后才发现 App 因签名过期无法打开。
+struct SignatureWarningView: View {
+    @EnvironmentObject private var store: AppStore
+    var onDismiss: () -> Void
+
+    private var remaining: TimeInterval? {
+        guard let signedAt = store.data.lastSignedAt else { return nil }
+        return 7 * 24 * 60 * 60 - Date().timeIntervalSince(signedAt)
+    }
+
+    private var isExpired: Bool {
+        (remaining ?? 1) <= 0
+    }
+
+    var body: some View {
+        ZStack {
+            LinearGradient(
+                colors: [
+                    Theme.ink,
+                    Theme.ink.opacity(0.85),
+                    Color(hex: "#1B463C")
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            .ignoresSafeArea()
+
+            VStack(spacing: 18) {
+                ZStack {
+                    Circle()
+                        .fill(Color.white.opacity(0.10))
+                        .frame(width: 104, height: 104)
+                    Image(systemName: isExpired ? "exclamationmark.triangle.fill" : "signature")
+                        .font(.system(size: 44, weight: .semibold))
+                        .foregroundStyle(isExpired ? Color(hex: "#FFB020") : Color.white)
+                }
+
+                VStack(spacing: 8) {
+                    Text(isExpired ? "签名已到期" : "签名即将到期")
+                        .font(.system(size: 27, weight: .heavy, design: .rounded))
+                        .foregroundStyle(Color.white)
+
+                    Text(warningDetail)
+                        .font(.system(size: 14, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(Color.white.opacity(0.92))
+                }
+
+                Text("本 App 使用免费开发者签名，每 7 天需要重新签名一次。\n请尽快把 iPhone 用数据线连接电脑，用 Sideloadly 重新安装一次（数据不会丢失），以免出门后 App 无法打开。")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Theme.onInkMuted)
+                    .multilineTextAlignment(.center)
+                    .lineSpacing(4)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 28)
+
+                Button {
+                    onDismiss()
+                } label: {
+                    Text("我知道了")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(Theme.ink)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
+                        .background(
+                            Capsule()
+                                .fill(Color.white)
+                        )
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 44)
+                .padding(.top, 6)
+            }
+            .padding(.horizontal, 20)
+        }
+    }
+
+    private var warningDetail: String {
+        guard let remaining, remaining > 0 else {
+            return "App 可能随时无法打开"
+        }
+        let hours = Int(remaining / 3600)
+        let minutes = Int(remaining.truncatingRemainder(dividingBy: 3600) / 60)
+        if hours > 0 {
+            return "剩余 \(hours) 小时 \(minutes) 分钟后到期"
+        }
+        return "剩余 \(minutes) 分钟后到期"
     }
 }

@@ -8,6 +8,7 @@ struct MoreView: View {
     @State private var showBackup = false
     @State private var showTimetableSettings = false
     @State private var showSettlement = false
+    @State private var showWallpaper = false
 
     private var backupStatusText: String {
         store.isCloudConnected ? "已连接" : "未连接"
@@ -40,6 +41,9 @@ struct MoreView: View {
                         sectionLabel("签名与续期")
                         signatureCard
 
+                        sectionLabel("桌面课表壁纸")
+                        wallpaperCard
+
                         sectionLabel("关于本软件")
                         aboutCard
                     }
@@ -70,6 +74,10 @@ struct MoreView: View {
                     onClose: { showSettlement = false }
                 )
                 .environmentObject(store)
+            }
+            .sheet(isPresented: $showWallpaper) {
+                TodayWallpaperView()
+                    .environmentObject(store)
             }
         }
     }
@@ -393,6 +401,56 @@ struct MoreView: View {
         if remaining <= 86400 { return Theme.danger }
         if remaining <= 2 * 86400 { return Color(hex: "#F5A623") }
         return Color(hex: "#2E9E5B")
+    }
+
+    /// 桌面小组件受免费签名限制无法打包，这里提供等效方案：
+    /// 一键生成“今日课表”圆形壁纸，保存相册后设为桌面 / 锁屏壁纸。
+    private var wallpaperCard: some View {
+        Button {
+            showWallpaper = true
+        } label: {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color(hex: "#E8F4F1"))
+                    Image(systemName: "photo.on.rectangle.angled")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(Color(hex: "#1B463C"))
+                }
+                .frame(width: 42, height: 42)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("生成今日课表壁纸")
+                        .font(.system(size: 15.5, weight: .bold))
+                        .foregroundStyle(Theme.ink)
+                    Text("圆形两排显示时间与姓名 · 设为桌面/锁屏")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Theme.textSecondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.76)
+                }
+
+                Spacer(minLength: 6)
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundStyle(Theme.textSecondary.opacity(0.6))
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 13)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .background(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(Theme.surface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(Theme.line, lineWidth: 1)
+        )
+        .shadow(color: Theme.shadow, radius: 12, x: 0, y: 5)
+        .accessibilityLabel("生成今日课表壁纸")
     }
 
     // MARK: - About

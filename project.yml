@@ -11,7 +11,7 @@ settings:
     CODE_SIGN_STYLE: Automatic
     DEVELOPMENT_TEAM: __DEVELOPMENT_TEAM__
     MARKETING_VERSION: 1.3.0
-    CURRENT_PROJECT_VERSION: 6
+    CURRENT_PROJECT_VERSION: 7
     ENABLE_USER_SCRIPT_SANDBOXING: YES
 targets:
   LessonLedger:
@@ -42,6 +42,7 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSRequiresIPhoneOS: true
         ITSAppUsesNonExemptEncryption: false
+        NSPhotoLibraryAddUsageDescription: 用于把生成的“今日课表壁纸”保存到你的相册，方便设为桌面或锁屏壁纸。
         UILaunchScreen: {}
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
