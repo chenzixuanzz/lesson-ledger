@@ -150,7 +150,7 @@ struct ScheduleView: View {
                         }
                         .padding(.horizontal, isWide ? 24 : 10)
                         .padding(.top, 4)
-                        .padding(.bottom, 122 + bottomInset)
+                        .padding(.bottom, 104 + bottomInset)
                         .frame(maxWidth: 1120)
                         .frame(maxWidth: .infinity)
                     }
@@ -301,14 +301,28 @@ struct ScheduleView: View {
             .accessibilityLabel("课表设置")
 
             Button {
+                showBackup = true
+            } label: {
+                Image(systemName: "icloud.and.arrow.up")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Theme.ink)
+                    .frame(width: 38, height: 38)
+                    .background(Circle().fill(Theme.surface))
+                    .overlay(Circle().stroke(Theme.line, lineWidth: 1))
+                    .shadow(color: Theme.ink.opacity(0.05), radius: 4, x: 0, y: 2)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("备份同步")
+
+            Button {
                 presentAddChoice()
             } label: {
                 Image(systemName: "plus")
-                    .font(.system(size: 16, weight: .bold))
+                    .font(.system(size: 18, weight: .bold))
                     .foregroundStyle(.white)
-                    .frame(width: 38, height: 38)
-                    .background(Circle().fill(Theme.ink))
-                    .shadow(color: Theme.ink.opacity(0.18), radius: 5, x: 0, y: 3)
+                    .frame(width: 42, height: 42)
+                    .background(Circle().fill(Theme.accent))
+                    .shadow(color: Theme.accent.opacity(0.45), radius: 7, x: 0, y: 3)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("添加课程")
@@ -318,15 +332,16 @@ struct ScheduleView: View {
     // MARK: - Timetable
 
     private func gridHeight(for proxy: GeometryProxy) -> CGFloat {
-        // 底部两层 Dock 共占约 136pt，这里多预留 40pt，
-        // 让「上一周 / 本周 / 下一周」和周合计在不动滚动的情况下也完整可见。
+        // 底部只保留主 Dock（约 66pt），这里预留的空间让
+        // 「上一周 / 本周 / 下一周」和周合计完整可见。
         if isWide {
-            return min(920, max(560, proxy.size.height - 300))
+            return min(920, max(560, proxy.size.height - 250))
         }
-        return max(430, proxy.size.height - 300)
+        return max(430, proxy.size.height - 250)
     }
 
-    /// 悬浮在课表底部的液态玻璃 Dock（内容可滚动到其下方透出）。
+    /// 调课/自由添加模式下悬浮在课表底部的液态玻璃 Dock；
+    /// 平时不显示（添加课程用右上角橙色加号，备份同步移到右上角设置旁）。
     @ViewBuilder
     private var bottomDock: some View {
         Group {
@@ -334,8 +349,6 @@ struct ScheduleView: View {
                 rescheduleSelectionBar
             } else if isFreeSelecting {
                 freeSelectionBar
-            } else {
-                actionRow
             }
         }
         .padding(.horizontal, 12)
@@ -646,63 +659,6 @@ struct ScheduleView: View {
         .padding(.vertical, 8)
         .liquidGlassSurface(cornerRadius: 24)
         .shadow(color: Theme.ink.opacity(0.12), radius: 14, x: 0, y: 6)
-    }
-
-    // MARK: - Bottom actions
-
-    private var actionRow: some View {
-        HStack(spacing: 6) {
-            actionButton(icon: "plus", title: "添加课程", isPrimary: true) {
-                presentAddChoice()
-            }
-            actionButton(icon: "calendar", title: "课表设置", isPrimary: false) {
-                showSettings = true
-            }
-            actionButton(icon: "house", title: "机构学生", isPrimary: false) {
-                onOpenInstitutions()
-            }
-            actionButton(icon: "icloud", title: "备份同步", isPrimary: false) {
-                showBackup = true
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .liquidGlassSurface(cornerRadius: 28)
-        .shadow(color: Theme.ink.opacity(0.14), radius: 16, x: 0, y: 8)
-    }
-
-    private func actionButton(
-        icon: String,
-        title: String,
-        isPrimary: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            VStack(spacing: 5) {
-                ZStack {
-                    if isPrimary {
-                        Circle()
-                            .fill(Theme.accent)
-                            .shadow(color: Theme.accent.opacity(0.35), radius: 6, x: 0, y: 3)
-                    }
-                    Image(systemName: icon)
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(isPrimary ? Color.white : Theme.ink)
-                }
-                .frame(width: 40, height: 40)
-
-                Text(title)
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(Theme.ink)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.78)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 4)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(title)
     }
 
     // MARK: - Add course method overlay
