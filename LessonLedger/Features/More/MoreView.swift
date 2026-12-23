@@ -36,6 +36,9 @@ struct MoreView: View {
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.horizontal, 4)
                             .padding(.top, 2)
+
+                        sectionLabel("关于本软件")
+                        aboutCard
                     }
                     .padding(.horizontal, 18)
                     .padding(.top, 8)
@@ -224,7 +227,6 @@ struct MoreView: View {
     }
 
     // MARK: - Settlement (deliberately at the very bottom)
-
     private var settlementRow: some View {
         Button {
             showSettlement = true
@@ -270,5 +272,79 @@ struct MoreView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("课时费结算")
+    }
+
+    // MARK: - About
+
+    private var versionText: String {
+        let marketing = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.2.0"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "3"
+        return "\(marketing)（构建 \(build)）"
+    }
+
+    private var aboutCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Theme.ink)
+                    Image(systemName: "book.closed.fill")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(Color.white)
+                }
+                .frame(width: 42, height: 42)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("课时账本")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(Theme.ink)
+                    Text("排课 · 调课 · 学生机构 · 课时费结算")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Theme.textSecondary)
+                }
+
+                Spacer(minLength: 0)
+            }
+
+            Divider()
+                .overlay(Theme.line)
+
+            aboutRow(label: "版本号", value: versionText)
+            aboutRow(label: "开发者", value: "陈子轩 · 独立开发")
+            aboutRow(label: "开发时间", value: "2026 年 12 月")
+            aboutRow(label: "更新时间", value: "2026 年 12 月 23 日")
+            aboutRow(label: "数据存储", value: "保存在本机，可选用 iCloud 云盘备份")
+
+            Text("专为课后辅导老师设计的私人排课账本：周课表、批量排课、调课、学生与机构管理，并按发薪日自动结算课时费。")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Theme.textSecondary)
+                .lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(Theme.surface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(Theme.line, lineWidth: 1)
+        )
+        .shadow(color: Theme.shadow, radius: 12, x: 0, y: 5)
+    }
+
+    private func aboutRow(label: String, value: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(label)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Theme.textSecondary)
+                .frame(width: 74, alignment: .leading)
+            Text(value)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(Theme.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
     }
 }
