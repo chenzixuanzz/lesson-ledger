@@ -41,6 +41,9 @@ struct MoreView: View {
                         sectionLabel("签名与续期")
                         signatureCard
 
+                        sectionLabel("桌面课表小组件")
+                        calendarCard
+
                         sectionLabel("桌面课表壁纸")
                         wallpaperCard
 
@@ -403,10 +406,97 @@ struct MoreView: View {
         return Color(hex: "#2E9E5B")
     }
 
+    /// 真正的“桌面小组件”受免费签名限制无法打包扩展，改用系统能力：
+    /// 把课程自动写进一本专用系统日历，用户在桌面添加系统「日历」小组件后，
+    /// 每天自动显示当天课程，课表变动自动重写，无需每天手动操作。
+    private var calendarCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color(hex: "#E8F0FF"))
+                    Image(systemName: "calendar.badge.clock")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(Color(hex: "#2A5BD7"))
+                }
+                .frame(width: 42, height: 42)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("桌面显示今日课程")
+                        .font(.system(size: 15.5, weight: .bold))
+                        .foregroundStyle(Theme.ink)
+                    Text("同步到系统日历，用系统日历小组件每天自动显示")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Theme.textSecondary)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.76)
+                }
+
+                Spacer(minLength: 6)
+
+                Toggle("", isOn: Binding(
+                    get: { store.data.calendarSyncEnabled },
+                    set: { store.setCalendarSyncEnabled($0) }
+                ))
+                .labelsHidden()
+                .tint(Theme.ink)
+            }
+
+            if store.data.calendarSyncEnabled {
+                Text("设置方法：长按桌面空白处 → 左上角 + → 添加「日历」小组件（选“今天”样式）→ 完成。之后每天自动显示当天的课，课程变动会自动更新，不用再管。")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Theme.textSecondary)
+                    .lineSpacing(3)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                HStack(spacing: 8) {
+                    Text(CalendarSync.lastSyncSummary.isEmpty ? "等待同步…" : CalendarSync.lastSyncSummary)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Theme.textSecondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+
+                    Spacer(minLength: 4)
+
+                    Button {
+                        Task {
+                            do {
+                                try await store.calendarSyncNow()
+                            } catch {
+                                CalendarSync.lastSyncSummary = error.localizedDescription
+                            }
+                        }
+                    } label: {
+                        Text("立即同步")
+                            .font(.system(size: 11.5, weight: .bold))
+                            .foregroundStyle(Theme.ink)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(
+                                Capsule()
+                                    .fill(Theme.surfaceMuted)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(Theme.surface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(Theme.line, lineWidth: 1)
+        )
+        .shadow(color: Theme.shadow, radius: 12, x: 0, y: 5)
+    }
+
     /// 桌面小组件受免费签名限制无法打包，这里提供等效方案：
     /// 一键生成“今日课表”圆形壁纸，保存相册后设为桌面 / 锁屏壁纸。
-    private var wallpaperCard: some View {
-        Button {
+    private var wallpaperCard: some View {        Button {
             showWallpaper = true
         } label: {
             HStack(spacing: 12) {

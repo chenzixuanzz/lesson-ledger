@@ -99,6 +99,9 @@ final class AppStore: ObservableObject {
         if pushToCloud {
             pushLocalToCloudIfConnected()
         }
+        if newData.calendarSyncEnabled {
+            CalendarSync.scheduleSync(store: self)
+        }
     }
 
     // MARK: - Legacy migration
@@ -889,6 +892,22 @@ final class AppStore: ObservableObject {
         var next = data
         next.lastSignedAt = Date()
         commit(next)
+    }
+
+    /// 打开 / 关闭“课程自动同步到系统日历”。
+    func setCalendarSyncEnabled(_ enabled: Bool) {
+        guard data.calendarSyncEnabled != enabled else { return }
+        var next = data
+        next.calendarSyncEnabled = enabled
+        commit(next)
+        if enabled {
+            CalendarSync.scheduleSync(store: self)
+        }
+    }
+
+    /// 「更多」页手动点“立即同步”时调用，返回同步的课程节数。
+    func calendarSyncNow() async throws -> Int {
+        try await CalendarSync.syncNow(store: self)
     }
 
     // MARK: - Timetables

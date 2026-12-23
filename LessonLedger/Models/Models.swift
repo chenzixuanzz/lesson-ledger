@@ -182,6 +182,8 @@ struct AppData: Codable {
     /// 最近一次重新签名（Sideloadly 安装）的时间。免费开发者签名 7 天到期，
     /// 「更多」页的签名倒计时以它为起点；由用户在每次续签完成后点“我已重新签名”重置。
     var lastSignedAt: Date?
+    /// 是否把课程自动同步到系统日历（配合桌面系统「日历」小组件使用）。
+    var calendarSyncEnabled: Bool
 
     static let currentPricingVersion = 2
 
@@ -214,7 +216,8 @@ struct AppData: Codable {
         isSampleData: Bool,
         scheduleShowsPrice: Bool = false,
         pricingVersion: Int = AppData.currentPricingVersion,
-        lastSignedAt: Date? = nil
+        lastSignedAt: Date? = nil,
+        calendarSyncEnabled: Bool = false
     ) {
         let resolvedTimetables: [Timetable]
         if timetables.isEmpty {
@@ -243,6 +246,7 @@ struct AppData: Codable {
         self.scheduleShowsPrice = scheduleShowsPrice
         self.pricingVersion = pricingVersion
         self.lastSignedAt = lastSignedAt
+        self.calendarSyncEnabled = calendarSyncEnabled
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -260,6 +264,7 @@ struct AppData: Codable {
         case semesterStart
         case totalWeeks
         case lastSignedAt
+        case calendarSyncEnabled
     }
 
     init(from decoder: Decoder) throws {
@@ -320,6 +325,7 @@ struct AppData: Codable {
         self.scheduleShowsPrice = try container.decodeIfPresent(Bool.self, forKey: .scheduleShowsPrice) ?? false
         self.pricingVersion = try container.decodeIfPresent(Int.self, forKey: .pricingVersion) ?? 1
         self.lastSignedAt = try container.decodeIfPresent(Date.self, forKey: .lastSignedAt)
+        self.calendarSyncEnabled = try container.decodeIfPresent(Bool.self, forKey: .calendarSyncEnabled) ?? false
     }
 
     func encode(to encoder: Encoder) throws {
@@ -335,6 +341,7 @@ struct AppData: Codable {
         try container.encode(scheduleShowsPrice, forKey: .scheduleShowsPrice)
         try container.encode(pricingVersion, forKey: .pricingVersion)
         try container.encodeIfPresent(lastSignedAt, forKey: .lastSignedAt)
+        try container.encode(calendarSyncEnabled, forKey: .calendarSyncEnabled)
         // 兼容旧版 App 的读取逻辑。
         try container.encode(active.name, forKey: .semesterName)
         try container.encode(active.startDate, forKey: .semesterStart)
