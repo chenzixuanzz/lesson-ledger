@@ -47,6 +47,8 @@ struct FreeAddView: View {
     @State private var studentGrade: String = ""
     @State private var studentPriceText: String = ""
     @State private var privatePayday: Payday = .first
+    @State private var startTime: Date = Date()
+    @State private var durationMinutes: Int = 60
     @State private var didPrepare = false
     @State private var showError = false
     @State private var errorMessage = ""
@@ -93,7 +95,47 @@ struct FreeAddView: View {
     }
 
     private var canSubmit: Bool {
-        !slots.isEmpty
+        !slots.isEmpty && timeFitsInDay
+    }
+
+    // MARK: - Time
+
+    private var startMinutes: Int {
+        ScheduleEngine.minutesFromTime(startTime)
+    }
+
+    private var endMinutes: Int {
+        min(23 * 60 + 59, startMinutes + durationMinutes)
+    }
+
+    private var newTimeText: String {
+        "\(ScheduleEngine.timeText(minutes: startMinutes))–\(ScheduleEngine.timeText(minutes: endMinutes))"
+    }
+
+    private var timeFitsInDay: Bool {
+        startMinutes + durationMinutes <= 23 * 60 + 59
+    }
+
+    /// 开始时间能对应到课表里的哪个时段格子。
+    private var matchedPeriod: PeriodSlot? {
+        guard let index = ScheduleEngine.periodIndex(
+            forStartMinutes: startMinutes,
+            in: store.data.periods
+        ) else { return nil }
+        return store.data.periods[index]
+    }
+
+    /// 勾选的格子统一套用新的开始时间与时长；
+    /// 开始时间能对上某个时段时放到对应格子，对不上就保留原勾选格子、只改时间。
+    private var effectiveSlots: [FreeSlot] {
+        sortedSlots.map { slot in
+            FreeSlot(
+                dateKey: slot.dateKey,
+                periodID: matchedPeriod?.id ?? slot.periodID,
+                startMinutes: startMinutes,
+                endMinutes: endMinutes
+            )
+        }
     }
 
     var body: some View {
@@ -104,7 +146,7 @@ struct FreeAddView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     SheetTopBar(
                         title: "自由添加",
-                        subtitle: "已在课表上勾选 \(slots.count) 节。先在下面确认学生与每小时单价，再核对已勾选的课程；每节会按实际时长自动算出节价并一起生成。"
+                        subtitle: "已在课表上勾选 \(slots.count) 节。先确认学生与每小时单价，再设置统一的上课时间与时长；每节会按实际时长自动算出节价并一起生成。"
                     ) {
                         dismiss()
                     }
@@ -117,6 +159,7 @@ struct FreeAddView: View {
                         )
                     } else {
                         lessonCard
+                        timeCard
                         slotsCard
                         previewCard
                     }
@@ -151,6 +194,76 @@ struct FreeAddView: View {
         .presentationDragIndicator(.visible)
     }
 
+    // MARK: - Time card
+
+    private var timeCard: some View {
+        FormCard("上课时间与时长") {
+            HStack {
+                FieldLabel("开始时间")
+                Spacer()
+                DatePicker(
+                    "开始时间",
+                    selection: $startTime,
+                    displayedComponents: .hourAndMinute
+                )
+                .labelsHidden()
+                .environment(\.locale, Locale(identifier: "zh_CN"))
+            }
+
+            HStack(spacing: 8) {
+                durationPill(minutes: 60, title: "一小时")
+                durationPill(minutes: 90, title: "一个半小时")
+                durationPill(minutes: 120, title: "两小时")
+            }
+
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                FieldLabel("结束时间（自动）")
+                Spacer()
+                Text(ScheduleEngine.timeText(minutes: endMinutes))
+                    .font(.system(size: 20, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.ink)
+                Text("· \(ScheduleEngine.durationText(startMinutes: startMinutes, endMinutes: endMinutes))")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.textSecondary)
+            }
+
+            if !timeFitsInDay {
+                Text("开始时间太晚，结束时间会超过 23:59，请把开始时间往前提。")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.danger)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if let matchedPeriod {
+                let periodIndex = store.data.periods.firstIndex { $0.id == matchedPeriod.id } ?? 0
+                Text("开始时间对应课表第\(periodIndex + 1)节（\(ScheduleEngine.timeText(minutes: matchedPeriod.startMinutes))–\(ScheduleEngine.timeText(minutes: matchedPeriod.endMinutes))），课程会放到对应的格子，格子里显示实际时间 \(newTimeText)。")
+                    .font(.caption)
+                    .foregroundStyle(Theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("课表里没有以 \(ScheduleEngine.timeText(minutes: startMinutes)) 开头的时段，课程会保留在你勾选的格子里，格子里显示实际时间 \(newTimeText)。")
+                    .font(.caption)
+                    .foregroundStyle(Theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Text("勾选的 \(sortedSlots.count) 节课会统一用这个时间；试课一小时、常规一个半小时、加长两小时可直接点选。")
+                .font(.caption)
+                .foregroundStyle(Theme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func durationPill(minutes: Int, title: String) -> some View {
+        SelectionPill(
+            title: title,
+            isSelected: durationMinutes == minutes
+        ) {
+            durationMinutes = minutes
+        }
+    }
+
     // MARK: - Selected slots
 
     private var slotsCard: some View {
@@ -160,8 +273,9 @@ struct FreeAddView: View {
                     .font(.system(size: 16, weight: .bold, design: .rounded))
                     .foregroundStyle(Theme.ink)
                 Spacer(minLength: 8)
-                Text("按格子时段生成")
+                Text(newTimeText)
                     .font(.caption.weight(.semibold))
+                    .monospacedDigit()
                     .foregroundStyle(Theme.textSecondary)
             }
 
@@ -173,7 +287,7 @@ struct FreeAddView: View {
                             .foregroundStyle(Theme.textPrimary)
                             .frame(width: 88, alignment: .leading)
 
-                        Text(group.slots.map(\.timeText).joined(separator: "、"))
+                        Text("\(group.slots.count) 节 · \(newTimeText)")
                             .font(.system(size: 12.5, weight: .medium, design: .rounded))
                             .monospacedDigit()
                             .foregroundStyle(Theme.textSecondary)
@@ -190,7 +304,7 @@ struct FreeAddView: View {
                     .fill(Theme.paper)
             )
 
-            Text("每一节都会按课表格子对应的时段生成，并归到当前课表「\(store.data.activeTimetable.name)」。")
+            Text("每一节都会按上面设置的时间生成，并归到当前课表「\(store.data.activeTimetable.name)」。")
                 .font(.caption)
                 .foregroundStyle(Theme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -413,7 +527,7 @@ struct FreeAddView: View {
         guard !sortedSlots.isEmpty else { return nil }
         let trimmed = studentPriceText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let hourlyRate = ScheduleEngine.parsePrice(trimmed), hourlyRate > 0 else { return nil }
-        let total = sortedSlots.reduce(Decimal.zero) { partial, slot in
+        let total = effectiveSlots.reduce(Decimal.zero) { partial, slot in
             partial + ScheduleEngine.sessionPrice(
                 hourlyRate: hourlyRate,
                 startMinutes: slot.startMinutes,
@@ -428,6 +542,10 @@ struct FreeAddView: View {
     private func prepareIfNeeded() {
         guard !didPrepare else { return }
         didPrepare = true
+        if let firstSlot = sortedSlots.first {
+            startTime = ScheduleEngine.dateForTime(minutes: firstSlot.startMinutes)
+            durationMinutes = max(30, firstSlot.endMinutes - firstSlot.startMinutes)
+        }
         if let firstStudent = store.allStudents.first {
             applyStudent(firstStudent)
         }
@@ -473,6 +591,10 @@ struct FreeAddView: View {
             fail("还没有勾选课程，请回到课表点选空白格子。")
             return
         }
+        guard timeFitsInDay else {
+            fail("开始时间太晚，结束时间会超过 23:59，请把开始时间往前提。")
+            return
+        }
 
         let trimmedPrice = studentPriceText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let unitPrice = ScheduleEngine.parsePrice(trimmedPrice), unitPrice > 0 else {
@@ -510,7 +632,7 @@ struct FreeAddView: View {
         }
 
         var conflicts: [String] = []
-        for slot in sortedSlots {
+        for slot in effectiveSlots {
             if let existing = store.conflictingSession(date: slot.dateKey, periodID: slot.periodID) {
                 conflicts.append("\(slot.dateTitle) \(slot.timeText) 已有「\(existing.studentName)」")
             }
@@ -526,7 +648,7 @@ struct FreeAddView: View {
         let timetableID = store.data.activeTimetableID
         let trimmedRoom = roomName.trimmingCharacters(in: .whitespacesAndNewlines)
         let sessionRoom: String? = trimmedRoom.isEmpty ? nil : trimmedRoom
-        let sessions = sortedSlots.map { slot in
+        let sessions = effectiveSlots.map { slot in
             CourseSession(
                 batchID: batchID,
                 date: slot.dateKey,
