@@ -1,4 +1,4 @@
-# retrigger: 2026-12-24 20:20 queue-timeout rebuild
+# retrigger: 2026-12-25 02:10 queue-stuck rebuild (3f0d790 run queued 10h)
 name: LessonLedger
 options:
   bundleIdPrefix: com.lessonledger
