@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // 触发云端重新构建（构建取消机制已移除，本轮推送只作为构建触发点）。
 enum AppTab: Hashable {
@@ -17,9 +18,11 @@ struct RootView: View {
 
     /// 主 Dock 悬浮在内容上方，ScheduleView 需要知道它占了多少高度，
     /// 把自己的按钮栏紧贴主 Dock 上方分层放置，避免两层 Dock 相隔太远、也不遮挡课表内容。
-    /// 在 iPhone Duo 内屏展开（regular 宽度）时 Dock 竖排到右侧，底部不再占位。
-    private var isWide: Bool { sizeClass == .regular }
-    private var dockBottomInset: CGFloat { isWide ? 0 : 66 }
+    /// 仅在 iPhone Duo 内屏展开（regular 宽度）时 Dock 竖排到右侧，底部不再占位；
+    /// iPad 虽然也是 regular 宽度，但保持底部 Dock（与 iPhone 一致的常规布局）。
+    private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+    private var isWide: Bool { sizeClass == .regular && !isPad }
+    private var dockBottomInset: CGFloat { isWide ? 0 : (isPad ? 74 : 66) }
 
     private var tabIndex: Int {
         switch selectedTab {
@@ -56,8 +59,8 @@ struct RootView: View {
                         .padding(.vertical, 12)
                 } else {
                     tabBar
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 10)
+                        .padding(.horizontal, isPad ? 28 : 16)
+                        .padding(.bottom, isPad ? 12 : 10)
                 }
             }
         }
@@ -111,33 +114,91 @@ struct RootView: View {
     /// 悬浮液态玻璃主 Dock：按钮透明化只留图标 + 文字，支持左右滑动手势切页，
     /// 切换时内容从玻璃下方滑过，玻璃折射/模糊随之变化（苹果原生液态玻璃滑动特效）。
     private var tabBar: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: isPad ? 8 : 4) {
             tabButton(.schedule, title: "课表", icon: "calendar")
             tabButton(.institutions, title: "机构", icon: "house")
             tabButton(.more, title: "更多", icon: "ellipsis")
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 7)
-        .liquidGlassSurface(cornerRadius: 30)
+        .padding(.horizontal, isPad ? 22 : 14)
+        .padding(.vertical, isPad ? 10 : 7)
+        .liquidGlassSurface(cornerRadius: isPad ? 36 : 30)
         .shadow(color: Theme.ink.opacity(0.12), radius: 16, x: 0, y: 8)
         .gesture(dockSwipeGesture)
         .accessibilityLabel("底部导航，左右滑动可切换页面")
     }
 
-    /// iPhone Duo 内屏展开（regular 宽度）时的右侧竖排 Dock：
-    /// 液态玻璃胶囊竖立在屏幕右侧，图标 + 文字竖排，内容（课表）铺满左侧。
+    /// iPhone Duo 内屏展开（regular 宽度）时的右侧淘宝式竖带：
+    /// 顶部课表工具按钮（设置 / 云备份 / 加号，仅课表页显示）→ 中间 App 标志 → 底部导航（课表 / 机构 / 更多）。
+    /// 液态玻璃竖立在屏幕右侧，内容（课表）铺满左侧。
     private var sideTabBar: some View {
-        VStack(spacing: 6) {
-            sideTabButton(.schedule, title: "课表", icon: "calendar")
-            sideTabButton(.institutions, title: "机构", icon: "house")
-            sideTabButton(.more, title: "更多", icon: "ellipsis")
+        VStack(spacing: 0) {
+            if selectedTab == .schedule {
+                VStack(spacing: 11) {
+                    sideToolButton(icon: "gearshape", action: postSettingsAction)
+                    sideToolButton(icon: "icloud.and.arrow.up", action: postBackupAction)
+                    sideToolButton(icon: "plus", isPrimary: true, action: postAddAction)
+                }
+                .padding(.top, 12)
+            }
+
+            Spacer(minLength: 0)
+
+            Image(systemName: "apple.logo")
+                .font(.system(size: 30, weight: .semibold))
+                .foregroundStyle(Theme.ink.opacity(0.30))
+                .frame(width: 54, height: 54)
+                .background(
+                    RoundedRectangle(cornerRadius: 17, style: .continuous)
+                        .fill(Color.white.opacity(0.45))
+                )
+                .accessibilityLabel("课时账本")
+
+            Spacer(minLength: 0)
+
+            VStack(spacing: 6) {
+                sideTabButton(.schedule, title: "课表", icon: "calendar")
+                sideTabButton(.institutions, title: "机构", icon: "house")
+                sideTabButton(.more, title: "更多", icon: "ellipsis")
+            }
+            .padding(.bottom, 12)
         }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 14)
+        .frame(width: 76)
         .liquidGlassSurface(cornerRadius: 34)
         .shadow(color: Theme.ink.opacity(0.12), radius: 16, x: 0, y: 8)
         .gesture(sideDockSwipeGesture)
         .accessibilityLabel("右侧导航，上下滑动可切换页面")
+    }
+
+    /// 竖带工具按钮把动作发给当前显示的 ScheduleView（课表页顶部按钮的镜像入口）。
+    private func postSettingsAction() { postRailAction("settings") }
+    private func postBackupAction() { postRailAction("backup") }
+    private func postAddAction() { postRailAction("add") }
+
+    private func postRailAction(_ action: String) {
+        NotificationCenter.default.post(
+            name: .scheduleRailAction,
+            object: nil,
+            userInfo: ["action": action]
+        )
+    }
+
+    private func sideToolButton(icon: String, isPrimary: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 15, weight: isPrimary ? .bold : .semibold))
+                .foregroundStyle(isPrimary ? Color.white : Theme.ink)
+                .frame(width: 40, height: 40)
+                .background(
+                    Circle()
+                        .fill(isPrimary ? Theme.accent : Theme.surface)
+                )
+                .overlay(
+                    Circle().stroke(Theme.line, lineWidth: 1).opacity(isPrimary ? 0 : 1)
+                )
+                .shadow(color: Theme.ink.opacity(0.05), radius: 4, x: 0, y: 2)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(icon == "gearshape" ? "课表设置" : (icon == "icloud.and.arrow.up" ? "备份同步" : "添加课程"))
     }
 
     /// 右侧竖排 Dock 上上下滑动切换课表 / 机构 / 更多。
@@ -224,17 +285,17 @@ struct RootView: View {
         return Button {
             switchToTab(tab)
         } label: {
-            VStack(spacing: 3) {
+            VStack(spacing: isPad ? 4 : 3) {
                 ZStack {
                     Capsule()
                         .fill(isSelected ? Theme.ink : Color.clear)
-                        .frame(width: 46, height: 26)
+                        .frame(width: isPad ? 58 : 46, height: isPad ? 33 : 26)
                     Image(systemName: icon)
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.system(size: isPad ? 19 : 15, weight: .semibold))
                         .foregroundStyle(isSelected ? Color.white : Color(hex: "#8B958F"))
                 }
                 Text(title)
-                    .font(.system(size: 10.5, weight: .bold))
+                    .font(.system(size: isPad ? 13 : 10.5, weight: .bold))
                     .foregroundStyle(isSelected ? Theme.ink : Color(hex: "#8B958F"))
             }
             .frame(maxWidth: .infinity)
@@ -244,6 +305,11 @@ struct RootView: View {
         .accessibilityLabel(title)
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
     }
+}
+
+extension Notification.Name {
+    /// 右侧竖带工具按钮 → ScheduleView 的动作转发通道。
+    static let scheduleRailAction = Notification.Name("scheduleRailAction")
 }
 
 /// 签名剩余不足 24 小时（或已过期）时，进入 App 前弹出的全屏提醒。

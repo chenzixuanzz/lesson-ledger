@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 private struct SingleSessionDraft: Identifiable {
     let id = UUID()
@@ -54,7 +55,8 @@ struct ScheduleView: View {
     @State private var showFreeAdd = false
     @State private var batchSeed: BatchSeed?
 
-    private var isWide: Bool { sizeClass == .regular }
+    private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+    private var isWide: Bool { sizeClass == .regular && !isPad }
     private var timetable: Timetable { store.data.activeTimetable }
     private var weekStart: Date { ScheduleEngine.startOfWeek(for: anchorDate) }
     private var rawWeekNumber: Int {
@@ -178,6 +180,15 @@ struct ScheduleView: View {
                 guard !didAlignTimetable else { return }
                 didAlignTimetable = true
                 anchorDate = initialDateForActiveTimetable()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .scheduleRailAction)) { note in
+                guard let action = note.userInfo?["action"] as? String else { return }
+                switch action {
+                case "settings": showSettings = true
+                case "backup": showBackup = true
+                case "add": presentAddChoice()
+                default: break
+                }
             }
             .onChange(of: store.data.activeTimetableID) { _, _ in
                 anchorDate = initialDateForActiveTimetable()
@@ -336,6 +347,11 @@ struct ScheduleView: View {
         // 「上一周 / 本周 / 下一周」和周合计完整可见。
         if isWide {
             return min(920, max(560, proxy.size.height - 250))
+        }
+        // iPad 竖持时课表高度设置上限，避免 6 个时段被拉伸得过高；
+        // 横持时按可用高度自然铺开。
+        if isPad {
+            return min(860, max(430, proxy.size.height - 250))
         }
         return max(430, proxy.size.height - 250)
     }
